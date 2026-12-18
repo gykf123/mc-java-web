@@ -7,6 +7,7 @@ export type ClientMessage =
   | { type: 'chat'; text: string }
   | { type: 'block_set'; x: number; y: number; z: number; id: number }
   | { type: 'viewport'; radius: number }
+  | { type: 'chunk_request'; cx: number; cz: number }
   | { type: 'ping'; t: number }
 
 export type ParsedMessage = { ok: true; msg: ClientMessage } | { ok: false; error: string }
@@ -60,6 +61,12 @@ export function parseClientMessage(raw: unknown): ParsedMessage {
     case 'viewport': {
       if (!int(m.radius)) return { ok: false, error: 'bad_viewport' }
       return { ok: true, msg: { type: 'viewport', radius: Math.min(4, Math.max(1, m.radius)) } }
+    }
+    case 'chunk_request': {
+      if (!int(m.cx) || !int(m.cz)) return { ok: false, error: 'bad_chunk_request' }
+      // 与 move 的范围一致，防止越界请求放大内存
+      if (Math.abs(m.cx) > 2000 || Math.abs(m.cz) > 2000) return { ok: false, error: 'chunk_out_of_range' }
+      return { ok: true, msg: { type: 'chunk_request', cx: m.cx, cz: m.cz } }
     }
     case 'ping': {
       if (!num(m.t)) return { ok: false, error: 'bad_ping' }

@@ -168,6 +168,34 @@ describe('离线演示模式完整链路', () => {
     c.close()
   })
 
+  it('chunk_request 可重发视距内区块，视距外被拒绝', async () => {
+    const c = await connect()
+    c.send({ type: 'hello', username: 'Resender', viewDistance: 1 })
+    const w = await c.waitFor('welcome') as Extract<ServerMessage, { type: 'welcome' }>
+    await c.waitFor('chunk')
+    const pcx = Math.floor(w.player.x / w.chunkSize)
+    const pcz = Math.floor(w.player.z / w.chunkSize)
+    const before = c.messages.filter((m) => m.type === 'chunk').length
+
+    // 视距内（玩家所在区块）请求应收到同一个区块的新副本
+    c.send({ type: 'chunk_request', cx: pcx, cz: pcz })
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('未收到重发的区块')), 3000)
+      const iv = setInterval(() => {
+        const chunks = c.messages.filter((m) => m.type === 'chunk') as Array<Extract<ServerMessage, { type: 'chunk' }>>
+        if (chunks.length > before && chunks.some((m) => m.cx === pcx && m.cz === pcz)) {
+          clearInterval(iv); clearTimeout(timer); resolve()
+        }
+      }, 20)
+    })
+
+    // 视距外请求直接拒绝，不生成数据
+    c.send({ type: 'chunk_request', cx: pcx + 99, cz: pcz })
+    const err = await c.waitFor('error') as Extract<ServerMessage, { type: 'error' }>
+    expect(err.code).toBe('chunk_out_of_view')
+    c.close()
+  })
+
   it('聊天在自己与其他会话间广播', async () => {
     const a = await connect()
     const b = await connect()

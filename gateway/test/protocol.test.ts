@@ -54,6 +54,14 @@ describe('客户端消息解析', () => {
     expect(bad({ type: 'nope' })).toBe('unknown_type')
   })
 
+  it('chunk_request 校验整数区块坐标与范围', () => {
+    expect(ok({ type: 'chunk_request', cx: -3, cz: 7 })).toMatchObject({ cx: -3, cz: 7 })
+    expect(bad({ type: 'chunk_request', cx: 1.5, cz: 0 })).toBe('bad_chunk_request')
+    expect(bad({ type: 'chunk_request', cx: 0 })).toBe('bad_chunk_request')
+    expect(bad({ type: 'chunk_request', cx: 2001, cz: 0 })).toBe('chunk_out_of_range')
+    expect(bad({ type: 'chunk_request', cx: 0, cz: -2001 })).toBe('chunk_out_of_range')
+  })
+
   it('非 JSON、超长帧、数组与 null 被拒绝', () => {
     expect(bad('not json')).toBe('bad_json')
     expect(bad('x'.repeat(9000))).toBe('bad_frame')

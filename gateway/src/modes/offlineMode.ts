@@ -135,6 +135,16 @@ export class OfflineMode {
         this.streamChunks(s, true)
         break
       }
+      case 'chunk_request': {
+        // 客户端主动请求单个区块（重连补齐或视距边缘）。
+        // 只允许当前视距内的请求，避免前端把网关当成任意区块生成器放大内存。
+        if (!this.inRange(s, msg.cx, msg.cz)) {
+          s.sink.send({ type: 'error', code: 'chunk_out_of_view', message: '请求的区块超出当前视距' })
+          break
+        }
+        this.pushChunk(s, msg.cx, msg.cz)
+        break
+      }
       default:
         break
     }

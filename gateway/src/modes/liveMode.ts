@@ -223,6 +223,14 @@ export class LiveMode {
         s.viewRadius = msg.radius
         break
       }
+      case 'chunk_request': {
+        // 真实服务器模式的区块由上游推送，网关只做转换转发；
+        // 无法向 MC 服务端按需索要单个区块，因此只提示而不伪造数据。
+        if (!s.known.has(`${msg.cx},${msg.cz}`)) {
+          s.sink.send({ type: 'error', code: 'chunk_unavailable', message: '真实服务器模式下区块由服务端推送，暂不支持按需请求' })
+        }
+        break
+      }
       default:
         break
     }
