@@ -1,0 +1,33 @@
+version: "3.9"
+
+# 无密钥：所有敏感值从 .env / CI Secrets 注入
+services:
+  gateway:
+    build: ./gateway
+    container_name: mc-gateway
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - GATEWAY_PORT=3001
+      - MODE=${MODE:-offline}
+      - MC_HOST=${MC_HOST:-}
+      - MC_PORT=${MC_PORT:-25565}
+      - ALLOWED_ORIGIN=${ALLOWED_ORIGIN:-https://mc.example.com}
+    ports:
+      - "127.0.0.1:3001:3001"
+    # 内部端口只绑 localhost，不对公网暴露；由 Nginx 反代
+
+  nginx:
+    image: nginx:alpine
+    container_name: mc-nginx
+    restart: unless-stopped
+    depends_on:
+      - gateway
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/mc.conf:/etc/nginx/conf.d/mc.conf:ro
+      - ./frontend/dist:/usr/share/nginx/html:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
