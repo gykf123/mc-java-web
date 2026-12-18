@@ -1,0 +1,89 @@
+// 前端 <-> 网关 的应用层消息协议（JSON 文本帧）。与服务端 MC 协议解耦，
+// 这样离线演示模式与 live 模式对前端暴露同一套消息。
+
+export type ClientMessage =
+  | { type: 'hello'; username: string; version?: string; viewDistance?: number }
+  | { type: 'move'; x: number; y: number; z: number; yaw: number; pitch: number; onGround?: boolean }
+  | { type: 'chat'; text: string }
+  | { type: 'block_set'; x: number; y: number; z: number; id: number }
+  | { type: 'viewport'; radius: number }
+  | { type: 'ping'; t: number }
+
+export type ParsedMessage = { ok: true; msg: ClientMessage } | { ok: false; error: string }
+
+// 用户名规则贴近官方：3-16 位字母数字下划线
+const USERNAME_RE = /^[A-Za-z0-9_]{3,16}$/
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const int = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
+
+export const MAX_CHAT_LEN = 256
+
+export function parseClientMessage(raw: unknown): ParsedMessage {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 8192) return { ok: false, error: 'bad_frame' }
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    return { ok: false, error: 'bad_json' }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'bad_message' }
+  const m = data as Record<string, unknown>
+  switch (m.type) {
+    case 'hello': {
+      if (typeof m.username !== 'string' || !USERNAME_RE.test(m.username)) return { ok: false, error: 'bad_username' }
+      const version = typeof m.version === 'string' && m.version.length <= 32 ? m.version : undefined
+      const viewDistance = int(m.viewDistance) ? Math.min(4, Math.max(1, m.viewDistance)) : undefined
+      return { ok: true, msg: { type: 'hello', username: m.username, version, viewDistance } }
+    }
+    case 'move': {
+      if (!num(m.x) || !num(m.y) || !num(m.z) || !num(m.yaw) || !num(m.pitch)) return { ok: false, error: 'bad_move' }
+      // 离线演示世界有限范围，超出直接拒绝，防异常坐标
+      if (Math.abs(m.x) > 32000 || Math.abs(m.z) > 32000 || m.y < -64 || m.y > 320) return { ok: false, error: 'move_out_of_range' }
+      return {
+        ok: true,
+        msg: { type: 'move', x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, onGround: m.onGround === true },
+      }
+    }
+    case 'chat': {
+      if (typeof m.text !== 'string') return { ok: false, error: 'bad_chat' }
+      const text = m.text.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+      if (!text) return { ok: false, error: 'empty_chat' }
+      if (text.length > MAX_CHAT_LEN) return { ok: false, error: 'chat_too_long' }
+      return { ok: true, msg: { type: 'chat', text } }
+    }
+    case 'block_set': {
+      if (!int(m.x) || !int(m.y) || !int(m.z) || !int(m.id)) return { ok: false, error: 'bad_block_set' }
+      if (Math.abs(m.x) > 32000 || Math.abs(m.z) > 32000 || m.y < 0 || m.y > 255) return { ok: false, error: 'block_out_of_range' }
+      if (m.id < 0 || m.id > 255) return { ok: false, error: 'bad_block_id' }
+      return { ok: true, msg: { type: 'block_set', x: m.x, y: m.y, z: m.z, id: m.id } }
+    }
+    case 'viewport': {
+      if (!int(m.radius)) return { ok: false, error: 'bad_viewport' }
+      return { ok: true, msg: { type: 'viewport', radius: Math.min(4, Math.max(1, m.radius)) } }
+    }
+    case 'ping': {
+      if (!num(m.t)) return { ok: false, error: 'bad_ping' }
+      return { ok: true, msg: { type: 'ping', t: m.t } }
+    }
+    default:
+      return { ok: false, error: 'unknown_type' }
+  }
+}
+
+export type ServerMessage =
+  | { type: 'welcome'; mode: 'offline' | 'live'; version: string; protocolVersion: number; seed: number; chunkSize: number; worldHeight: number; minY: number; seaLevel: number; renderRadius: number; player: PlayerState; motd: string; notice: string }
+  | { type: 'chunk'; cx: number; cz: number; cols: string }
+  | { type: 'players'; players: RemotePlayer[] }
+  | { type: 'player_move'; player: RemotePlayer }
+  | { type: 'player_leave'; id: string }
+  | { type: 'entity_delta'; id: string; dx: number; dy: number; dz: number }
+  | { type: 'chat'; from: string; text: string; ts: number }
+  | { type: 'block_set'; x: number; y: number; z: number; id: number; by?: string }
+  | { type: 'teleport'; x: number; y: number; z: number; yaw: number; pitch: number }
+  | { type: 'health'; health: number; food: number; saturation: number }
+  | { type: 'gamemode'; mode: number }
+  | { type: 'error'; code: string; message: string }
+  | { type: 'pong'; t: number }
+
+export interface PlayerState { id: string; name: string; x: number; y: number; z: number; yaw: number; pitch: number }
+export interface RemotePlayer extends PlayerState { bot?: boolean }
