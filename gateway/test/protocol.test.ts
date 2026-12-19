@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseClientMessage, MAX_CHAT_LEN } from '../src/protocol/messages.js'
-import { flattenChat } from '../src/modes/liveMode.js'
-import { blockNameToPalette } from '../src/world/liveChunk.js'
-import { BLOCKS } from '../src/world/blocks.js'
+import { flattenChat, LIVE_WINDOW, LIVE_WORLD } from '../src/modes/liveMode.js'
+import { blockNameToPalette, blocksToVoxels } from '../src/world/liveChunk.js'
+import { BLOCKS, CHUNK_SIZE, WORLD_HEIGHT } from '../src/world/blocks.js'
 
 const ok = (raw: unknown) => {
   const r = parseClientMessage(JSON.stringify(raw))
@@ -106,5 +106,41 @@ describe('真实方块 → 调色板映射', () => {
 
   it('未知方块降级为石头而非空气（避免穿地）', () => {
     expect(blockNameToPalette('some_future_block')).toBe(BLOCKS.STONE)
+  })
+})
+
+// 回归：网关曾把 384 高（minY=-64）的负载直接发给前端，而前端体素缓存定长 16*128*16，
+// 长度不符被整体丢弃 → 地形全空、玩家从 y≈73 穿地。窗口必须恒为 y=0..127。
+describe('live 模式转发给前端的区块窗口', () => {
+  it('窗口恒为 0..127，与前端 WORLD_HEIGHT 对齐', () => {
+    expect(LIVE_WINDOW.minY).toBe(0)
+    expect(LIVE_WINDOW.baseY).toBe(0)
+    expect(LIVE_WINDOW.height).toBe(WORLD_HEIGHT)
+    expect(LIVE_WORLD.minY).toBe(0)
+    expect(LIVE_WORLD.height).toBe(WORLD_HEIGHT)
+  })
+
+  it('上游仍保留 1.20+ 的 -64..320 窗口，仅转发时裁剪', () => {
+    expect(LIVE_WORLD.upstreamMinY).toBe(-64)
+    expect(LIVE_WORLD.upstreamHeight).toBe(384)
+  })
+
+  it('blocksToVoxels 按转发窗口输出，长度等于前端 CHUNK_VOLUME', () => {
+    // 假区块：y<0 与 y>=128 的方块都不应出现在输出里；y=5 放方块，验证索引按 (y-minY) 平移
+    const chunk = {
+      load() {},
+      getBlockStateId(pos: { x: number; y: number; z: number }): number {
+        // stateId 1 代表任意非空气方块；registry 未命中时按石头映射
+        if ((pos.y === 5 && pos.x === 0 && pos.z === 0) || pos.y === -3 || pos.y === 200) return 1
+        return 0
+      },
+    }
+    const voxels = blocksToVoxels(chunk, LIVE_WINDOW.minY, LIVE_WINDOW.height, '1.20.4')
+    expect(voxels.length).toBe(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT)
+    // y=5 的方块落在输出第 5 层（若误用 minY=-64 会落到第 69 层）
+    expect(voxels[(5 * CHUNK_SIZE + 0) * CHUNK_SIZE + 0]).not.toBe(0)
+    expect(voxels[(69 * CHUNK_SIZE + 0) * CHUNK_SIZE + 0]).toBe(0)
+    // 仅 1 格非空气，窗口外（y=-3 / y=200）不写入
+    expect(voxels.reduce((n, v) => n + (v !== 0 ? 1 : 0), 0)).toBe(1)
   })
 })

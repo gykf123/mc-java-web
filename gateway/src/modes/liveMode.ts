@@ -53,9 +53,14 @@ export interface LiveModeOptions {
   debugUpstream?: boolean
 }
 
-/** 1.20+ 世界高度与 minY（真实服务器固定为 -64..320） */
+/** 上游 1.20+ 世界高度与 minY（真实服务器固定为 -64..320），用于构造 prismarine-chunk */
 const LIVE_MIN_Y = -64
 const LIVE_WORLD_HEIGHT = 384
+/**
+ * 发给前端的区块窗口：0..127（与前端 WORLD_HEIGHT=128 / 起点 0 对齐，见 docs/ARCHITECTURE.md 9.3/9.4）。
+ * 前端体素缓存是定长 16*128*16，直接推 384 高负载会被丢弃 → 地形全空、玩家穿地。
+ */
+export const LIVE_WINDOW = { baseY: 0, height: WORLD_HEIGHT, minY: 0 }
 
 export class LiveMode {
   private sessions = new Map<string, LiveSession>()
@@ -131,8 +136,8 @@ export class LiveMode {
         protocolVersion: 0,
         seed: 0,
         chunkSize: CHUNK_SIZE,
-        worldHeight: LIVE_WORLD_HEIGHT,
-        minY: LIVE_MIN_Y,
+        worldHeight: LIVE_WINDOW.height,
+        minY: LIVE_WINDOW.minY,
         seaLevel: SEA_LEVEL,
         renderRadius: s.viewRadius,
         player: s.state,
@@ -393,7 +398,7 @@ export class LiveMode {
       try {
         const chunk = new this.Chunk({ minY: LIVE_MIN_Y, worldHeight: LIVE_WORLD_HEIGHT })
         chunk.load(item.data)
-        const voxels = blocksToVoxels(chunk, LIVE_MIN_Y, LIVE_WORLD_HEIGHT, this.opts.version)
+        const voxels = blocksToVoxels(chunk, LIVE_WINDOW.minY, LIVE_WINDOW.height, this.opts.version)
         s.sink.send({ type: 'chunk', cx: item.cx, cz: item.cz, cols: u8ToBase64(rleEncode(voxels)) })
       } catch (err) {
         s.sink.send({ type: 'error', code: 'chunk_decode', message: (err as Error).message })
@@ -432,4 +437,14 @@ export function flattenChat(node: unknown, depth = 0): string {
 }
 
 export const LIVE_BLOCK_NAMES = BLOCK_NAMES
-export const LIVE_WORLD = { minY: LIVE_MIN_Y, height: LIVE_WORLD_HEIGHT, chunkSize: CHUNK_SIZE, fallbackHeight: WORLD_HEIGHT }
+export const LIVE_WORLD = {
+  /** 上游真实世界窗口 */
+  upstreamMinY: LIVE_MIN_Y,
+  upstreamHeight: LIVE_WORLD_HEIGHT,
+  /** 转发给前端的窗口 */
+  minY: LIVE_WINDOW.minY,
+  height: LIVE_WINDOW.height,
+  baseY: LIVE_WINDOW.baseY,
+  chunkSize: CHUNK_SIZE,
+  seaLevel: SEA_LEVEL,
+}
