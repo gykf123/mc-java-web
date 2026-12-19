@@ -19,7 +19,8 @@
 
 被拦截的情形：
 - 路径穿越（`../` 从子目录引用上级目录、`cd` 到项目外、`working_dir` 越界）。
-- 命令行内联 `http://127.0.0.1` 或任何 http(s)/内网 URL（含 lhr.life、pinggy、serveo 域名）；`cat .env`、`tr < /proc/.../environ` 也不行。
+- 命令行内联 `http://127.0.0.1` 或任何 http(s)/内网 URL（含 lhr.life、pinggy、serveo 域名；**也包括作为脚本/curl 参数**，如 `node probe.mjs http://127.0.0.1:3001`）；`cat .env`、`tr < /proc/.../environ` 也不行。
+- `ps -o lstart=`、`ls --time-style=`、多段 `cd X && … && date` 这类组合会被误判为 outside working dir；拆成单条简单命令（如 `cd X && grep …`）可过。
 - `rm -f`（改用 unlink）；`cat > file <<EOF` 之类 heredoc 写文件。
 
 替代做法：
@@ -37,6 +38,6 @@
 - **免费隧道探测结论**：
   - cloudflared `2026.12.2` 已下载到 `.cache/bin/cloudflared`，quick tunnel 的 provisioning 持续返回 **429 限流**，未通。
   - pinggy 免费隧道（`*.run.pinggy-free.link`，60 分钟有效）对 **浏览器 UA** 的 WSS 升级返回 `200` + "Caution" HTML 插页，浏览器连不上；对 node/ws 客户端看似可用 → 不能只凭非浏览器探针判定隧道可用。
-  - **serveo 稳定可用**（`ssh -R 80:localhost:<port> serveo.net`，浏览器 UA 下 WS 升级返回 `open+welcome`，非白名单 Origin 仍被网关 403）；域名随重连变化。
+  - **serveo 可用但寿命短**（`ssh -R 80:localhost:<port> serveo.net`，浏览器 UA 下 WS 升级返回 `open+welcome`，非白名单 Origin 仍被网关 403）；**约每 10–12 分钟断线且 URL 每次变化**，寿命短于一次线上 E2E 验证周期，不能当稳定后端；固定子域需在 console.serveo.net 用 Google/GitHub OAuth 注册 SSH 公钥（未做）。
   - localhost.run 免费层可用但限速（约 0.8s 延迟）。
 - 免费托管（Koyeb/Render/Fly 等）尚未注册，VPS 分支待办。

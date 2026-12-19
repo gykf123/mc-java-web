@@ -14,15 +14,16 @@
 ## 仓库与 CI
 
 - 仓库 `gykf123/mc-java-web`（public，main），本地 `/root/.nanobot/workspace/proj/mc-java-web`，git 身份 `gykf123 <gykf123@users.noreply.github.com>`。
-- commit 线：`bc19e0b` → `cd3bfac`（E2E 脚本 + `window.__MCWEB__`）→ `362166f`（README 重写 + ACCEPTANCE/REPLICATION/BENCHMARK）→ `f915d6c` → **`1ec5b5f` fix(gateway): live 模式适配休眠服务器与 1.21.4 协议**（最新）。
+- commit 线：`bc19e0b` → `cd3bfac`（E2E 脚本 + `window.__MCWEB__`）→ `362166f`（README 重写 + ACCEPTANCE/REPLICATION/BENCHMARK）→ `f915d6c` → `1ec5b5f` fix(gateway): live 模式适配休眠服务器与 1.21.4 协议 → **`73ed3b4` fix(gateway): live 模式只转发 0..127 区块窗口，修复穿地**（已推送；Pages run 50486215678 success）。
 - 两条工作流：`deploy-pages.yml`（构建期读仓库变量 `VITE_GATEWAY_URL`；`gh variable set VITE_GATEWAY_URL -R gykf123/mc-java-web`）与 `deploy-gateway.yml`（只在 `gateway/**`、`nginx/**`、`scripts/**`、`docker-compose.yml` 及自身变更时触发；纯 docs 提交不触发是预期）。`1ec5b5f` 之后的 Pages run 50479289348 success。
-- 仓库变量 `VITE_GATEWAY_URL` 目前指向临时隧道（serveo，见下）；serveo 域名会轮换，换隧道后要用 `.cache/verify/publish-gateway-var.sh` 重设并触发 Pages。
+- 仓库变量 `VITE_GATEWAY_URL` 目前指向临时隧道（serveo，见下）；**serveo 约每 10–12 分钟断线且 URL 每次变化**，换隧道后要用 `.cache/verify/publish-gateway-var.sh`（读 `.cache/run/active-tunnel.txt`）重设变量并触发 Pages。固定子域需在 console.serveo.net 用 Google/GitHub OAuth 注册 SSH 公钥，未做。
 
 ## 架构与配置
 
 - 前端：Vite + TS + Three.js（自研 mesher，Web Worker 网格化，相邻面剔除 + 按区块合并 geometry）。
 - Node 网关 `gateway/src/`：`config.ts` 默认 MODE=offline、GATEWAY_HOST=0.0.0.0、GATEWAY_PORT=3001、ALLOWED_ORIGIN 两条 localhost:5173（过滤 `*`）、MAX_SESSIONS=32、MAX_WS_PAYLOAD=8192、RATE_LIMIT_PER_SECOND=120、RENDER_RADIUS=3、WORLD_SEED=20261218、MC_VERSION=1.20.4（未提交改动里仍 1.20.4）；新增 `mcConnectTimeoutMs`（`MC_CONNECT_TIMEOUT_MS`，5s–180s，默认 60000）与 `debugUpstream`（`MC_DEBUG_UPSTREAM=1`）；`server.ts` 做 Origin 校验 403 + 令牌桶 + `/healthz` 并透传 `connectTimeoutMs`/`debugUpstream`。
 - `liveMode.ts`（1ec5b5f + 未提交窗口修复）：可重连 `connect(s)`；`failHandshake()` 握手期断开/踢出/超时 → 3s 后重试（`maxRetries=2`），最终 `upstream_handshake_failed`；`ready` 门禁（未 ready 拒 move/chat/block_set，回 `not_ready`）；`hideErrors: !debugUpstream`；聊天文本走 `prismarine-nbt.simplify` + `prismarine-chat`（1.20.3+ `system_chat.content` / `kick_disconnect.reason` 是 anonymousNbt）。
+- `liveMode.ts` 时序关键点（查 spawn/传送问题时必看）：`state` 初值 `{x:0.5,y:64,z:0.5,yaw:0,pitch:0}`（:92）；`login` 回调（:126-149）只发 `welcome`（含 `player: s.state`）**不更新位置**；`position` 事件（:156-160）才 `Object.assign(s.state,…)` 并转发 `teleport`；`map_chunk` → `enqueueChunk`（队列上限 256）→ `drain`（`setImmediate` 逐块，`new Chunk({minY:-64, worldHeight:384})`）；`move` 限流 50ms 发 `position_look{flags}`；`chat` 限流 500ms（`/` 开头走 `chat_command`）；`block_set` id=0 发两次 `block_dig` 否则 `block_place`；握手失败 `failHandshake` 重试 1 次、退避 3s。
 - 应用层协议（`gateway/src/protocol/messages.ts`）：C→S `hello/move/chat/block_set/viewport/chunk_request/ping`；S→C `welcome/chunk/players/player_move/player_leave/entity_delta/chat/block_set/teleport/health/gamemode/error/pong`。用户名 `^[A-Za-z0-9_]{3,16}$`，聊天 ≤256 字符，单帧 ≤8192；`block_set` 坐标范围放宽为 `|x|,|z| ≤ 30000000`、`-64 ≤ y ≤ 320`。
 - 1.21.4 写包字段（实测踩坑）：`position_look` 用 `flags`（位掩码，无 `onGround`）；`block_dig` status/location/face/sequence；`block_place` 需 `worldBorderHit`；`chat_message` 需 `signature/timestamp/salt/offset/acknowledged`，命令走 `chat_command{command}`；`minecraft-protocol@1.68.0` + `prismarine-chunk@1.41.0` 支持 1.20.4/1.21.4/1.21.5。
 - 部署件齐备：`docker-compose.yml`、`nginx/mc.conf`（Origin 白名单 map、`/ws` 反代、HSTS、`/healthz`）、`.env.example`、`scripts/{probe-outbound,init-letsencrypt,render-nginx}.sh`。
@@ -41,16 +42,20 @@
 ## 真实链路验证（2026-12-19 已跑通，证据在 `.cache/`，不入库）
 
 - 测试服 `jint.mcsh.gg` = `play.jint.cc.cd` :25565（MCServerHost，最大 20 人）：protocol **769 = MC 1.21.4**，离线模式任意用户名可进；**空闲休眠**，加入后约 30 秒唤醒，需 `MC_CONNECT_TIMEOUT_MS ≥ 60000` + 重试；装了 AuthMe 类登录插件，进服先在聊天框 `/register <密码> <密码>` 再 `/login <密码>` 才能移动/挖方块（凭据只放本地 env，禁止入库/写日志）。验证时动作克制：不破坏方块、不刷屏、正常断开。
-- 本机 live 网关：`127.0.0.1:3002`（重启脚本 `.cache/verify/restart-gw.mjs [offline|live]`，live 带 `MC_HOST=jint.mcsh.gg MC_PORT=25565 MC_VERSION=1.21.4 MC_CONNECT_TIMEOUT_MS=90000`，日志 `.cache/run/gw-live.log`）。握手约 6s 进 play，60s 内 `chunks=213`。
-- 线上 Pages 全流程 E2E `.cache/verify/live-pages.mjs` **6/6 PASS**（进入世界 3 区块 1890ms、画面非黑、WASD 移动、60fps、无 console 错误），产物 `.cache/e2e/live-pages.png|json`。
-- 免费隧道是**临时后端**（无 VPS 时的替代）：**serveo 可用**（`.cache/verify/start-serveo.sh`，URL 写 `.cache/run/serveo-url.txt` 并拷到 `.cache/run/active-tunnel.txt`，pid 在 `.cache/run/serveo.pid`，日志 `.cache/run/serveo.log`）；pinggy 对浏览器 UA 的 WS 升级返回 200 + "Caution" HTML 插页（不可用）；localhost.run 免费层限速；cloudflared quick tunnel 429（二进制已下 `.cache/bin/cloudflared`）。README 须标注隧道为临时、域名会轮换；正式 VPS（Koyeb/Render/Fly 等免费层）仍未申领，VPS 凭据/域名 DNS/Pages 自定义域仍「待用户提供」。
+- 本机 live 网关：`127.0.0.1:3001`（`gateway/dist/index.js`，启动脚本 `.cache/verify/start-gw-3001.mjs`，日志 `.cache/run/gw-3001.log`；`ALLOWED_ORIGIN` 含 `https://gykf123.github.io`、`http://127.0.0.1:4173` 等；target `jint.mcsh.gg:25565`）。前端 `vite preview` 在 `127.0.0.1:4173`。握手约 6s 进 play，60s 内 `chunks=213`（区块是渐进到的：0→2→9→44→213，约 11s 才满）。
+- 线上 Pages 全流程 E2E `.cache/verify/live-pages.mjs` **曾 6/6 PASS**（进入世界 3 区块 1890ms、画面非黑、WASD 移动、60fps、无 console 错误，产物 `.cache/e2e/live-pages.png|json`）；**但结果依赖隧道存活**——serveo 换址/断线后复跑退化为 4/6~5/6（`worldReady=true` 而 `chunkCount=0`，或整页 502），`diag-online2.mjs` 曾得 `{ready:false,chunks:0,mode:'offline'}`，`tunnel-ua-check.mjs` 证明 502 与 UA 无关（Node 直连同样 502）。结论：**线上链路能否稳定验证取决于后端是否固定**，不是前端协议问题。
+- 免费隧道是**临时后端**（无 VPS 时的替代）：**serveo 可用但寿命 < 一次 E2E**（`.cache/verify/start-serveo.sh` + `serveo-watchdog.sh`，URL 写 `.cache/run/serveo-url.txt` 并拷到 `.cache/run/active-tunnel.txt`，pid 在 `.cache/run/serveo.pid`，日志 `.cache/run/serveo.log`）；pinggy 对浏览器 UA 的 WS 升级返回 200 + "Caution" HTML 插页（不可用）；localhost.run 免费层限速；cloudflared quick tunnel 持续 429（二进制已下 `.cache/bin/cloudflared`，脚本 `.cache/verify/start-cf.sh`）。README 须标注隧道为临时、域名会轮换；正式 VPS（Koyeb/Render/Fly 等免费层）仍未申领，VPS 凭据/域名 DNS/Pages 自定义域仍「待用户提供」。
 
-## 落地（穿地）bug 与未提交改动
+## 区块窗口与「落地/嵌入方块」问题
 
-- 已修（未提交）：live 模式曾按 `LIVE_MIN_Y=-64` / 384 高编码区块，前端只认 128 高 → `decodeChunkPayload` 返回 null → 体素全空 → 玩家从 y≈73 穿地坠到 -82（`.cache/e2e/ground-check.json` 中 `onGround:false`、脚下恒 0）。修法：`liveMode.ts` 新增 `export const LIVE_WINDOW = { baseY: 0, height: WORLD_HEIGHT(128), minY: 0 }`，`welcome` 发 `worldHeight:128 / minY:0`，`blocksToVoxels(chunk, LIVE_WINDOW.minY, LIVE_WINDOW.height)`；`LIVE_WORLD` 改为 `{upstreamMinY:-64, upstreamHeight:384, minY:0, height:128, baseY:0, chunkSize, seaLevel}`（上游仍建 384 高 prismarine-chunk）。与 Paper 插件窗口约定（`baseY=0`、128 层）一致。
-- `gateway/test/protocol.test.ts` 新增 describe「live 模式转发给前端的区块窗口」3 用例；`test/protocol.test.ts` y 越界断言改为 y=321 / y=-65。网关 `npx vitest run` **66/66 PASS**（5 文件），`npx tsc -p tsconfig.json` OK。
-- 未提交文件（相对 `1ec5b5f`）：`gateway/src/modes/liveMode.ts`、`gateway/src/config.ts`、`gateway/src/protocol/messages.ts`、`gateway/src/server.ts`、`gateway/test/protocol.test.ts`（dist 已重编）。
-- 待做：起前端 preview（`cd frontend && npx vite preview --host 127.0.0.1 --port 4173`）连 live 3002 跑 `.cache/verify/ground-check.mjs` 回归（期望 `STABLE`、`onGround:true`）→ 提交（如 `fix(gateway): live 模式只转发 0..127 区块窗口，修复穿地`）+ push。
+- **已修复并提交 `73ed3b4`**：live 模式曾按 `LIVE_MIN_Y=-64` / 384 高编码区块，前端只认 128 高 → `decodeChunkPayload` 返回 null → 体素全空 → 玩家从 y≈73 穿地坠到 -82。修法：`liveMode.ts` 新增 `export const LIVE_WINDOW = { baseY: 0, height: WORLD_HEIGHT(128), minY: 0 }`（:63），`welcome` 发 `worldHeight:128 / minY:0`，`blocksToVoxels(chunk, LIVE_WINDOW.minY, LIVE_WINDOW.height, version)`；`LIVE_WORLD` 为 `{upstreamMinY:-64, upstreamHeight:384, minY:0, height:128, baseY:0, chunkSize, seaLevel}`（上游仍建 384 高 prismarine-chunk）。与 Paper 插件窗口约定（`baseY=0`、128 层）一致。`gateway/test/protocol.test.ts` 加「live 模式转发给前端的区块窗口」3 用例，y 越界断言改 y=321 / y=-65 → 网关 vitest 66/66 PASS。
+- **当前未解决：live 进服后间歇性嵌入方块**（同一份代码两次运行结果相反，说明与时序有关，不是固定映射错）：
+  - 运行 A（`.cache/verify/diag-blocks.mjs` 等 6s）：pose y=63.006、x=45.5、z=-659.5；y=59 基岩(12)/60-61 泥土(2)/62 草(3)/63-66 空气 → **落地正确**。
+  - 运行 B（`.cache/verify/ground-check.mjs` 12×500ms，结果 `.cache/e2e/ground-check.json`）：y=66.296 恒定、`onGround=true`、chunkCount 0→1→2→8→21→34→48→53→213、feet=0、inside=3 → **NOT-STABLE**（嵌在草方块里）。
+  - 假设：`welcome` 抢跑（前端拿 `state` 初值 y=64 先落地、区块 11s 后才满），或 AuthMe `/login` 后的服务器传送包没被应用。
+  - 判定方法（下一步）：给 `__MCWEB__` 加 `teleportCount/lastTeleport/welcomeAt/spawnAt/embedded` 时间线字段，记录 welcome→teleport 顺序；若确认抢跑，则 `liveMode.ts` 延迟 `welcome` 到首个 `position`/首块区块，或 login 后补发服务器权威位置。
+- **未提交改动（不可提交）**：`frontend/src/main.ts` 已加上述诊断字段与 `welcome`/`teleport` 时间戳，其中 `embedded` 调用 `controls.isEmbedded()` **尚未实现**，`tsc --noEmit` 会失败。
+- 相关探针脚本（`.cache/verify/`，已 gitignore）：`run-ground-live.mjs`（拼页面 URL，读 `GATEWAY_PORT` 默认 3001）、`ground-check.mjs`（判定：末 3 帧 y 波动 <0.01 + `onGround` + 脚下方块 SOLID `{1,2,3,4,6..16}` + 脚所在格非 SOLID）、`diag-blocks.mjs`（打印脚下方块柱）、`diag-online.mjs`/`diag-online2.mjs`（监听 WS `framereceived` 是否有 `chunk` 帧）。
 
 ## 测试与基准（2026-12-19 实测，非估算）
 
@@ -70,7 +75,7 @@
 
 ## 其它待办（顺序）
 
-1. 落地 bug 回归 + 提交推送（见上）。
+1. 嵌入方块 bug 定位修复 + 提交推送（见上；先补 `controls.isEmbedded()` 让 tsc 通过）。
 2. 去个人化（groupId/包名/plugin.yml/README/脚本默认值）。
 3. 补 CONTRIBUTING.md、FAQ/排错、配置参考表、四条 Quick Start、免责声明；版本矩阵更正为 1.21.4 = protocol 769（README 现写 775 需改）。
 4. 前端本地兜底模式 + 开始页视觉重做。
