@@ -1,0 +1,411 @@
+// 前端装配层：把 Renderer（GPU）、mesher Worker（网格化）、GatewayClient（WS）、
+// Controls（输入与物理）、Hud（界面）串起来，并维护一份本地体素缓存供碰撞与射线拾取使用。
+import { Renderer, type RemoteAvatar } from './render/renderer'
+import type { WorkerIn, WorkerOut } from './render/mesher.worker'
+import { GatewayClient, type ConnectionStatus } from './net/client'
+import type { ServerMessage, PlayerState } from './net/protocol'
+import { Controls, type RayHit } from './input/controls'
+import { Hud } from './hud/hud'
+import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER, HOTBAR, blockDef } from './world/blocks'
+import { decodeChunkPayload, chunkKey } from './world/chunk'
+
+const canvas = document.getElementById('viewport') as HTMLCanvasElement | null
+const hudRoot = document.getElementById('hud')
+const overlay = document.getElementById('overlay')
+if (!canvas || !hudRoot || !overlay) throw new Error('页面缺少必要的容器元素')
+
+const hud = new Hud(hudRoot, overlay)
+const renderer = new Renderer(canvas)
+
+/** 本地体素缓存：区块坐标 -> 16*128*16 的方块 id */
+const voxels = new Map<string, Uint8Array>()
+/** 已向网关请求但尚未收到的区块，避免重复请求 */
+const pendingChunks = new Set<string>()
+/** 远程玩家（含演示机器人）最新状态，渲染前做插值 */
+const remotePlayers = new Map<string, PlayerState>()
+
+let client: GatewayClient | null = null
+let controls: Controls | null = null
+let worker: Worker | null = null
+
+let mode: 'offline' | 'live' = 'offline' // 由 welcome 决定，仅用于界面标注
+let worldReady = false
+let renderRadius = 3
+let hotbarIndex = 0
+let localHealth = 20
+let localFood = 20
+let lastMoveSentAt = 0
+let spawnPoint = { x: 0.5, y: 70, z: 0.5 }
+let selfId = ''
+const bootAt = performance.now()
+let firstFrameMs: number | null = null
+
+/** 读世界坐标处方块；越界与未加载区块按空气处理 */
+function getBlock(x: number, y: number, z: number): number {
+  if (y < 0 || y >= WORLD_HEIGHT) return AIR
+  const cx = Math.floor(x / CHUNK_SIZE)
+  const cz = Math.floor(z / CHUNK_SIZE)
+  const data = voxels.get(chunkKey(cx, cz))
+  if (!data) return AIR
+  const lx = x - cx * CHUNK_SIZE
+  const lz = z - cz * CHUNK_SIZE
+  return data[(y * CHUNK_SIZE + lx) * CHUNK_SIZE + lz]
+}
+
+function setBlock(x: number, y: number, z: number, id: number): boolean {
+  if (y < 0 || y >= WORLD_HEIGHT) return false
+  const cx = Math.floor(x / CHUNK_SIZE)
+  const cz = Math.floor(z / CHUNK_SIZE)
+  const data = voxels.get(chunkKey(cx, cz))
+  if (!data) return false
+  const lx = x - cx * CHUNK_SIZE
+  const lz = z - cz * CHUNK_SIZE
+  const i = (y * CHUNK_SIZE + lx) * CHUNK_SIZE + lz
+  if (data[i] === id) return false
+  data[i] = id
+  return true
+}
+
+const toAvatars = (): RemoteAvatar[] =>
+  [...remotePlayers.values()].map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw }))
+
+function syncAvatars(): void {
+  renderer.setRemotePlayers(toAvatars())
+  hud.setPlayers([...remotePlayers.values()])
+}
+
+function ensureWorker(): Worker {
+  if (worker) return worker
+  const w = new Worker(new URL('./render/mesher.worker.ts', import.meta.url), { type: 'module' })
+  w.onmessage = (ev: MessageEvent<WorkerOut>) => {
+    const msg = ev.data
+    if (msg.type === 'mesh') {
+      renderer.setChunk(msg.cx, msg.cz, msg.opaque, msg.water)
+      return
+    }
+    if (msg.type === 'error') console.warn('[mesher]', msg.message, msg.cx, msg.cz)
+  }
+  w.onerror = (ev) => console.error('[mesher] worker 崩溃', ev.message)
+  worker = w
+  return w
+}
+
+/** 视距外或重连后清理：卸载 GPU 网格并丢弃体素缓存 */
+function unloadChunk(cx: number, cz: number): void {
+  const k = chunkKey(cx, cz)
+  if (!voxels.has(k)) return
+  voxels.delete(k)
+  pendingChunks.delete(k)
+  renderer.removeChunk(cx, cz)
+  worker?.postMessage({ type: 'remove', cx, cz } satisfies WorkerIn)
+}
+
+function pruneChunks(px: number, pz: number): void {
+  const pcx = Math.floor(px / CHUNK_SIZE)
+  const pcz = Math.floor(pz / CHUNK_SIZE)
+  const limit = renderRadius + 1
+  for (const k of [...voxels.keys()]) {
+    const [cx, cz] = k.split(',').map(Number)
+    if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > limit) unloadChunk(cx, cz)
+  }
+}
+
+/** 视距内缺失的区块主动补请求（丢包或快速移动导致） */
+function requestMissingChunks(px: number, pz: number): void {
+  if (!client || !client.isOpen) return
+  const pcx = Math.floor(px / CHUNK_SIZE)
+  const pcz = Math.floor(pz / CHUNK_SIZE)
+  for (let dx = -renderRadius; dx <= renderRadius; dx++) {
+    for (let dz = -renderRadius; dz <= renderRadius; dz++) {
+      const k = chunkKey(pcx + dx, pcz + dz)
+      if (voxels.has(k) || pendingChunks.has(k)) continue
+      pendingChunks.add(k)
+      client.send({ type: 'chunk_request', cx: pcx + dx, cz: pcz + dz })
+    }
+  }
+}
+
+function onServerMessage(msg: ServerMessage): void {
+  switch (msg.type) {
+    case 'welcome': {
+      mode = msg.mode
+      selfId = msg.player.id
+      renderRadius = msg.renderRadius
+      worldReady = true
+      // 新一轮会话：旧世界的体素与网格全部作废
+      voxels.clear()
+      pendingChunks.clear()
+      remotePlayers.clear()
+      renderer.clearChunks()
+      ensureWorker().postMessage({ type: 'clear' } satisfies WorkerIn)
+      renderer.setFogDistance(renderRadius)
+      spawnPoint = { x: msg.player.x, y: msg.player.y, z: msg.player.z }
+      controls?.setPose(msg.player.x, msg.player.y, msg.player.z, msg.player.yaw, msg.player.pitch)
+      hud.setNotice(msg.notice, msg.motd, msg.mode)
+      hud.setHotbar(hotbarIndex)
+      hud.setHealth(localHealth, localFood)
+      hud.setConnection(`已连接 ${msg.version}`, 'open', msg.mode === 'offline' ? '离线演示' : '真实服务器')
+      hud.hideOverlay()
+      hud.setLockHint(true)
+      hud.toast(msg.mode === 'offline' ? '离线演示世界（非真实服务器连接）' : `已进入 ${msg.motd}`)
+      requestMissingChunks(msg.player.x, msg.player.z)
+      break
+    }
+    case 'chunk': {
+      const data = decodeChunkPayload(msg.cols)
+      const k = chunkKey(msg.cx, msg.cz)
+      pendingChunks.delete(k)
+      if (!data) {
+        console.warn('[chunk] 负载解码失败', msg.cx, msg.cz)
+        break
+      }
+      voxels.set(k, data)
+      ensureWorker().postMessage({ type: 'chunk', cx: msg.cx, cz: msg.cz, cols: msg.cols } satisfies WorkerIn)
+      break
+    }
+    case 'players': {
+      remotePlayers.clear()
+      for (const p of msg.players) if (p.id !== selfId) remotePlayers.set(p.id, p)
+      syncAvatars()
+      break
+    }
+    case 'player_move': {
+      if (msg.player.id === selfId) break
+      remotePlayers.set(msg.player.id, msg.player)
+      syncAvatars()
+      break
+    }
+    case 'player_leave': {
+      remotePlayers.delete(msg.id)
+      syncAvatars()
+      break
+    }
+    case 'chat': {
+      hud.addChat(msg.from, msg.text)
+      break
+    }
+    case 'block_set': {
+      if (setBlock(msg.x, msg.y, msg.z, msg.id)) {
+        ensureWorker().postMessage({ type: 'set', x: msg.x, y: msg.y, z: msg.z, id: msg.id } satisfies WorkerIn)
+      }
+      break
+    }
+    case 'teleport': {
+      controls?.setPose(msg.x, msg.y, msg.z, msg.yaw, msg.pitch)
+      break
+    }
+    case 'health': {
+      localHealth = msg.health
+      localFood = msg.food
+      hud.setHealth(msg.health, msg.food)
+      break
+    }
+    case 'error': {
+      hud.toast(`网关提示：${msg.message}`)
+      break
+    }
+    default:
+      break
+  }
+}
+
+function setupControls(): Controls {
+  const c = new Controls({
+    canvas: canvas as HTMLCanvasElement,
+    getBlock,
+    onMove: (pose) => {
+      const now = performance.now()
+      if (now - lastMoveSentAt < 50) return
+      lastMoveSentAt = now
+      client?.send({ type: 'move', x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, onGround: pose.onGround })
+    },
+    onBreak: (x, y, z) => {
+      // 破坏当前瞄准的方块：改为空气
+      if (!client?.isOpen) return
+      client.send({ type: 'block_set', x, y, z, id: AIR })
+    },
+    onPlace: (x, y, z) => {
+      if (!client?.isOpen) return
+      const id = HOTBAR[hotbarIndex] ?? HOTBAR[0]
+      client.send({ type: 'block_set', x, y, z, id })
+    },
+    onHotbarSelect: (index) => {
+      hotbarIndex = index
+      hud.setHotbar(index)
+      hud.toast(`${blockDef(HOTBAR[index] ?? HOTBAR[0]).label}`, 1200)
+    },
+    onToggleDebug: () => hud.toggleDebug(),
+    onOpenChat: () => {
+      if (!worldReady) return
+      c.unlock()
+      hud.openChat()
+    },
+    onLockChange: (locked) => {
+      if (!worldReady) return
+      hud.setLockHint(!locked && !hud.isChatOpen)
+    },
+    onTargetChange: (hit: RayHit | null) => {
+      renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
+    },
+  })
+  controls = c
+  return c
+}
+
+function teardownSession(): void {
+  client?.dispose()
+  client = null
+  worldReady = false
+  voxels.clear()
+  pendingChunks.clear()
+  remotePlayers.clear()
+  renderer.clearChunks()
+  worker?.postMessage({ type: 'clear' } satisfies WorkerIn)
+  renderer.setHighlight(null)
+  hud.setLockHint(false)
+}
+
+function handleStatus(status: ConnectionStatus, detail?: string): void {
+  if (status === 'open') {
+    hud.setJoinStatus('已连接网关，正在登录…')
+    hud.setConnection('网关已连接', 'open', detail)
+    hud.showRetry(false)
+    return
+  }
+  if (status === 'connecting' || status === 'reconnecting') {
+    hud.setJoinStatus(status === 'connecting' ? '正在连接网关…' : `连接断开，正在重连…${detail ? `（${detail}）` : ''}`)
+    hud.setConnection(status === 'connecting' ? '连接中' : '重连中', 'connecting', detail)
+    if (worldReady) {
+      // 断线时不卸载世界，仅提示；由重新 welcome 重建
+      hud.setLockHint(true)
+    }
+    return
+  }
+  // closed
+  hud.setConnection('连接已断开', 'closed', detail)
+  if (worldReady) {
+    worldReady = false
+    hud.setLockHint(false)
+    hud.toast('与网关的连接已断开，可重新连接')
+  }
+  hud.setJoinStatus(`连接断开${detail ? `：${detail}` : ''}，可点击「重新连接」`, true)
+  hud.showRetry(true)
+}
+
+function join(username: string, gateway: string, viewDistance: number): void {
+  teardownSession()
+  renderRadius = viewDistance
+  client = new GatewayClient({
+    username,
+    url: gateway || undefined,
+    viewDistance,
+    onMessage: onServerMessage,
+    onStatus: handleStatus,
+  })
+  client.connect()
+}
+
+let joined = false
+hud.setCallbacks({
+  onJoin: (username, gateway, vd) => {
+    joined = true
+    hud.setJoinStatus('正在连接网关…')
+    hud.showRetry(false)
+    join(username, gateway, vd)
+  },
+  onRetry: () => {
+    if (!joined) return
+    hud.setJoinStatus('正在重连…')
+    hud.showRetry(false)
+    teardownSession()
+    // 复用上次的输入：从开始页表单读取
+    const username = (document.getElementById('username') as HTMLInputElement | null)?.value.trim() || 'Steve'
+    const gateway = (document.getElementById('gateway') as HTMLInputElement | null)?.value.trim() || ''
+    const vd = Math.min(4, Math.max(1, Math.round(Number((document.getElementById('viewdistance') as HTMLInputElement | null)?.value) || renderRadius)))
+    join(username, gateway, vd)
+  },
+  onChatSubmit: (text) => {
+    if (client?.send({ type: 'chat', text })) return
+    hud.toast('网关未连接，消息未发送')
+  },
+  onChatClose: () => {
+    if (worldReady) {
+      hud.setLockHint(true)
+      controls?.lock()
+    }
+  },
+})
+
+// 开始页自动填充记忆的网关地址（?gateway= 查询参数优先）
+const presetGateway = new URLSearchParams(window.location.search).get('gateway')
+if (presetGateway) {
+  const el = document.getElementById('gateway') as HTMLInputElement | null
+  if (el) el.value = presetGateway
+  const target = document.getElementById('target')
+  if (target) target.textContent = '由网关决定（见网关 MODE 配置）'
+}
+
+// ---------- 每帧更新 ----------
+
+const ctrl = setupControls()
+ctrl.setPose(spawnPoint.x, spawnPoint.y, spawnPoint.z)
+let lastDebugAt = 0
+
+function update(dt: number): void {
+  if (firstFrameMs === null) firstFrameMs = performance.now()
+  if (!worldReady) return
+
+  // 1) 记录传送前位置，用来判断是否跨区块
+  const before = { x: ctrl.pose.x, y: ctrl.pose.y, z: ctrl.pose.z }
+  ctrl.update(dt)
+  const p = ctrl.pose
+  if (Math.floor(before.x / CHUNK_SIZE) !== Math.floor(p.x / CHUNK_SIZE) || Math.floor(before.z / CHUNK_SIZE) !== Math.floor(p.z / CHUNK_SIZE)) {
+    requestMissingChunks(p.x, p.z)
+    pruneChunks(p.x, p.z)
+  }
+
+  // 2) 相机与水下效果
+  renderer.setCamera(p.x, p.y + 1.62, p.z, p.yaw, p.pitch)
+  const eyeBlock = getBlock(Math.floor(p.x), Math.floor(p.y + 1.62), Math.floor(p.z))
+  renderer.setEyeInWater(eyeBlock === WATER ? Math.floor(p.y + 1.62) : null)
+
+  // 3) 定时向网关补请求缺失区块（丢包/快速移动）
+  if (performance.now() - lastRequestAt > 1500) {
+    lastRequestAt = performance.now()
+    requestMissingChunks(p.x, p.z)
+  }
+
+  // 4) F3 调试信息
+  if (hud.isDebugVisible && performance.now() - lastDebugAt > 200) {
+    lastDebugAt = performance.now()
+    const s = renderer.getStats()
+    const dir = ['北 (-Z)', '东 (+X)', '南 (+Z)', '西 (-X)']
+    const yawNorm = ((p.yaw % 360) + 360) % 360
+    const facing = dir[Math.round(yawNorm / 90) % 4]
+    hud.setDebug([
+      `Minecraft Java Web ${mode === 'offline' ? '离线演示模式（非真实服务器连接）' : '真实服务器模式'}`,
+      `${Math.round(s.fps)} fps / ${s.frameMs} ms  · 首帧 ${firstFrameMs ? Math.round(firstFrameMs - bootAt) : '-'} ms  · 首网格 ${s.firstMeshMs !== null ? Math.round(s.firstMeshMs) : '-'} ms`,
+      `XYZ: ${p.x.toFixed(3)} / ${p.y.toFixed(3)} / ${p.z.toFixed(3)}`,
+      `Block: ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}  · Chunk: ${Math.floor(p.x / 16)} ${Math.floor(p.z / 16)}`,
+      `朝向: ${facing} (yaw ${Math.round(yawNorm)}°, pitch ${Math.round(p.pitch)}°)`,
+      `视距: ${renderRadius} 区块  · 已加载 ${voxels.size} 区块  · GPU 网格 ${renderer.chunkCount()}  · 玩家 ${remotePlayers.size}`,
+      `draw calls ${s.drawCalls} · tris ${s.triangles} · geometries ${s.geometries} · textures ${s.textures}`,
+      `网关延迟: ${client && client.latencyMs >= 0 ? client.latencyMs + ' ms' : '测量中'}  · 网关: ${client?.url ?? '-'}`,
+      `目标方块: ${ctrl.target ? `${ctrl.target.x} ${ctrl.target.y} ${ctrl.target.z} (id ${ctrl.target.id})` : '无'}`,
+    ])
+  }
+}
+
+let lastRequestAt = 0
+
+renderer.setFogDistance(renderRadius)
+renderer.start(update)
+
+// 页面关闭或热更新时释放 GPU 与 Worker 资源
+window.addEventListener('pagehide', () => {
+  teardownSession()
+  controls?.dispose()
+  worker?.terminate()
+  worker = null
+  renderer.dispose()
+})

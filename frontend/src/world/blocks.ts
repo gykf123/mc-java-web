@@ -1,0 +1,93 @@
+// 方块定义与图集纹理索引。ID 与网关离线世界一致（0-15）。
+
+export const CHUNK_SIZE = 16
+export const WORLD_HEIGHT = 128
+
+/** 图集瓦片名（顺序即索引） */
+export const TILE_NAMES = [
+  'stone',
+  'dirt',
+  'grass_top',
+  'grass_side',
+  'sand',
+  'water',
+  'log_side',
+  'log_top',
+  'leaves',
+  'planks',
+  'glass',
+  'cobblestone',
+  'bedrock',
+  'gravel',
+  'coal_ore',
+  'iron_ore',
+  'snow',
+] as const
+export type TileName = (typeof TILE_NAMES)[number]
+
+export const atlasLayout = { cols: 16, rows: 2, tilePx: 16 } as const
+
+export interface BlockDef {
+  id: number
+  name: string
+  label: string
+  /** 是否阻挡移动 */
+  solid: boolean
+  /** 是否完全不透明（用于面剔除与光照遮挡） */
+  opaque: boolean
+  /** 透明渲染层（水） */
+  liquid?: boolean
+  /** 透明但属于不透明网格（树叶/玻璃，alphaTest） */
+  cutout?: boolean
+  top: TileName
+  side: TileName
+  bottom: TileName
+}
+
+const defs: BlockDef[] = [
+  { id: 0, name: 'air', label: '空气', solid: false, opaque: false, top: 'stone', side: 'stone', bottom: 'stone' },
+  { id: 1, name: 'stone', label: '石头', solid: true, opaque: true, top: 'stone', side: 'stone', bottom: 'stone' },
+  { id: 2, name: 'dirt', label: '泥土', solid: true, opaque: true, top: 'dirt', side: 'dirt', bottom: 'dirt' },
+  { id: 3, name: 'grass', label: '草方块', solid: true, opaque: true, top: 'grass_top', side: 'grass_side', bottom: 'dirt' },
+  { id: 4, name: 'sand', label: '沙子', solid: true, opaque: true, top: 'sand', side: 'sand', bottom: 'sand' },
+  { id: 5, name: 'water', label: '水', solid: false, opaque: false, liquid: true, top: 'water', side: 'water', bottom: 'water' },
+  { id: 6, name: 'log', label: '原木', solid: true, opaque: true, top: 'log_top', side: 'log_side', bottom: 'log_top' },
+  { id: 7, name: 'leaves', label: '树叶', solid: true, opaque: false, cutout: true, top: 'leaves', side: 'leaves', bottom: 'leaves' },
+  { id: 8, name: 'planks', label: '木板', solid: true, opaque: true, top: 'planks', side: 'planks', bottom: 'planks' },
+  { id: 9, name: 'glass', label: '玻璃', solid: true, opaque: false, cutout: true, top: 'glass', side: 'glass', bottom: 'glass' },
+  { id: 10, name: 'cobblestone', label: '圆石', solid: true, opaque: true, top: 'cobblestone', side: 'cobblestone', bottom: 'cobblestone' },
+  { id: 11, name: 'bedrock', label: '基岩', solid: true, opaque: true, top: 'bedrock', side: 'bedrock', bottom: 'bedrock' },
+  { id: 12, name: 'gravel', label: '沙砾', solid: true, opaque: true, top: 'gravel', side: 'gravel', bottom: 'gravel' },
+  { id: 13, name: 'coal_ore', label: '煤矿石', solid: true, opaque: true, top: 'coal_ore', side: 'coal_ore', bottom: 'coal_ore' },
+  { id: 14, name: 'iron_ore', label: '铁矿石', solid: true, opaque: true, top: 'iron_ore', side: 'iron_ore', bottom: 'iron_ore' },
+  { id: 15, name: 'snow', label: '雪块', solid: true, opaque: true, top: 'snow', side: 'snow', bottom: 'snow' },
+]
+
+export const BLOCKS: ReadonlyMap<number, BlockDef> = new Map(defs.map((d) => [d.id, d]))
+export const AIR = 0
+export const WATER = 5
+
+export function blockDef(id: number): BlockDef {
+  return BLOCKS.get(id) ?? BLOCKS.get(0)!
+}
+
+export function isSolid(id: number): boolean {
+  return blockDef(id).solid
+}
+
+export function isOpaque(id: number): boolean {
+  return blockDef(id).opaque
+}
+
+/** 透明方块相互之间不剔除面（水-水除外） */
+export function shouldCull(selfId: number, neighborId: number): boolean {
+  if (selfId === AIR) return true
+  const n = blockDef(neighborId)
+  if (n.opaque) return true
+  if (selfId === neighborId && (selfId === WATER || blockDef(selfId).cutout)) return true
+  // 水被其它透明方块（玻璃/树叶）遮住时也剔除
+  if (selfId === WATER && neighborId !== WATER && neighborId !== AIR && blockDef(neighborId).cutout) return true
+  return false
+}
+
+export const HOTBAR: number[] = [3, 2, 1, 10, 8, 9, 6, 4, 15]

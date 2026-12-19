@@ -1,0 +1,451 @@
+// 第一人称控制：指针锁定、键鼠输入、AABB 碰撞物理、DDA 体素射线拾取。
+// 手感参数尽量贴近原版：行走 4.317 m/s、疾跑 5.612 m/s、潜行 1.295 m/s、
+// 跳跃初速 9 m/s（≈1.27 格跳跃高度）、重力 32 m/s²、眼睛高度 1.62 格。
+import { isSolid } from '../world/blocks'
+
+export interface Pose {
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pitch: number
+  onGround: boolean
+}
+
+export interface RayHit {
+  /** 命中的方块坐标 */
+  x: number
+  y: number
+  z: number
+  /** 命中面的法线（指向空气侧） */
+  nx: number
+  ny: number
+  nz: number
+  /** 方块 id */
+  id: number
+}
+
+export interface ControlsOptions {
+  canvas: HTMLCanvasElement
+  getBlock: (x: number, y: number, z: number) => number
+  onMove: (pose: Pose) => void
+  onBreak: (x: number, y: number, z: number) => void
+  onPlace: (x: number, y: number, z: number) => void
+  onHotbarSelect: (index: number) => void
+  onToggleDebug: () => void
+  onOpenChat: () => void
+  onLockChange: (locked: boolean) => void
+  onTargetChange: (hit: RayHit | null) => void
+  onSprintChange?: (sprinting: boolean) => void
+}
+
+const PLAYER_HALF_WIDTH = 0.3
+const PLAYER_HEIGHT = 1.8
+export const EYE_HEIGHT = 1.62
+
+const WALK_SPEED = 4.317
+const SPRINT_SPEED = 5.612
+const SNEAK_SPEED = 1.295
+const JUMP_VELOCITY = 9
+const GRAVITY = 32
+const TERMINAL_VELOCITY = 60
+const MAX_STEP = 0.2
+const REACH = 5
+const BREAK_COOLDOWN_MS = 220
+const PLACE_COOLDOWN_MS = 200
+const MOUSE_SENSITIVITY = 0.15
+
+export class Controls {
+  pose: Pose = { x: 0.5, y: 70, z: 0.5, yaw: 0, pitch: 0, onGround: false }
+  target: RayHit | null = null
+
+  private readonly keys = new Set<string>()
+  private vx = 0
+  private vy = 0
+  private vz = 0
+  private locked = false
+  private sprinting = false
+  private lastBreakAt = 0
+  private lastPlaceAt = 0
+  private lastTargetKey = ''
+  private readonly handlers: Array<[EventTarget, string, EventListener]> = []
+  private disposed = false
+
+  constructor(private readonly opts: ControlsOptions) {
+    this.bind()
+  }
+
+  // ---------- 生命周期 ----------
+
+  private on<K extends keyof WindowEventMap>(target: EventTarget, type: K | string, fn: EventListener, options?: AddEventListenerOptions): void {
+    target.addEventListener(type, fn, options)
+    this.handlers.push([target, type, fn])
+  }
+
+  private bind(): void {
+    const { canvas } = this.opts
+    this.on(document, 'pointerlockchange', () => {
+      this.locked = document.pointerLockElement === canvas
+      if (!this.locked) {
+        this.keys.clear()
+        this.sprinting = false
+        this.opts.onSprintChange?.(false)
+      }
+      this.opts.onLockChange(this.locked)
+    })
+
+    this.on(document, 'mousemove', ((ev: MouseEvent) => {
+      if (!this.locked) return
+      // movementX/Y 在指针锁定时无边界，直接累加到视角
+      this.pose.yaw = wrapDeg(this.pose.yaw + ev.movementX * MOUSE_SENSITIVITY)
+      this.pose.pitch = clamp(this.pose.pitch + ev.movementY * MOUSE_SENSITIVITY, -89.9, 89.9)
+    }) as EventListener)
+
+    this.on(canvas, 'mousedown', ((ev: MouseEvent) => {
+      if (!this.locked) return
+      ev.preventDefault()
+      if (ev.button === 0) this.tryBreak()
+      else if (ev.button === 2) this.tryPlace()
+    }) as EventListener)
+
+    this.on(canvas, 'contextmenu', ((ev: Event) => ev.preventDefault()) as EventListener)
+
+    this.on(canvas, 'wheel', ((ev: WheelEvent) => {
+      if (!this.locked) return
+      ev.preventDefault()
+      const dir = ev.deltaY > 0 ? 1 : -1
+      const cur = Number(document.body.dataset.hotbar ?? '0')
+      this.opts.onHotbarSelect(mod(cur + dir, 9))
+    }) as EventListener, { passive: false })
+
+    this.on(window, 'keydown', ((ev: KeyboardEvent) => {
+      // 聊天输入框打开时不接管按键（由 HUD 处理）
+      const typing = document.activeElement instanceof HTMLInputElement
+      if (typing) return
+      if (ev.code === 'F3') {
+        ev.preventDefault()
+        this.opts.onToggleDebug()
+        return
+      }
+      if (ev.code === 'KeyT' || (ev.code === 'Slash' && ev.shiftKey)) {
+        ev.preventDefault()
+        this.opts.onOpenChat()
+        return
+      }
+      if (ev.code.startsWith('Digit')) {
+        const n = Number(ev.code.slice(5))
+        if (n >= 1 && n <= 9) this.opts.onHotbarSelect(n - 1)
+        return
+      }
+      if (ev.code === 'Escape') return
+      this.keys.add(ev.code)
+      if (ev.code === 'Space') ev.preventDefault()
+    }) as EventListener)
+
+    this.on(window, 'keyup', ((ev: KeyboardEvent) => {
+      this.keys.delete(ev.code)
+    }) as EventListener)
+
+    this.on(window, 'blur', (() => {
+      this.keys.clear()
+      this.sprinting = false
+      this.opts.onSprintChange?.(false)
+    }) as EventListener)
+  }
+
+  lock(): void {
+    const { canvas } = this.opts
+    const req = canvas.requestPointerLock as (() => void | Promise<void>) | undefined
+    if (!req) return
+    const r = req.call(canvas)
+    if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {})
+  }
+
+  unlock(): void {
+    if (document.pointerLockElement) document.exitPointerLock()
+  }
+
+  get isLocked(): boolean {
+    return this.locked
+  }
+
+  get isSprinting(): boolean {
+    return this.sprinting
+  }
+
+  /** 传送到指定位置并清零速度（welcome / teleport 使用） */
+  setPose(x: number, y: number, z: number, yaw = this.pose.yaw, pitch = this.pose.pitch): void {
+    this.pose = { x, y, z, yaw, pitch, onGround: false }
+    this.vx = this.vy = this.vz = 0
+  }
+
+  // ---------- 每帧更新 ----------
+
+  /** 推进一帧：输入 → 速度 → 逐轴碰撞 → 位置；返回是否移动 */
+  update(dt: number): void {
+    if (this.disposed) return
+    const p = this.pose
+    const fwd = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0)
+    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0)
+    const sneak = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+    const wantSprint = (this.keys.has('ControlLeft') || this.keys.has('KeyR')) && fwd > 0 && !sneak
+    if (wantSprint !== this.sprinting) {
+      this.sprinting = wantSprint
+      this.opts.onSprintChange?.(wantSprint)
+    }
+
+    const yawRad = (p.yaw * Math.PI) / 180
+    const sinY = Math.sin(yawRad)
+    const cosY = Math.cos(yawRad)
+    // 水平前向 (-sinY, cosY)，右向 (-cosY, -sinY)，与 MC yaw 语义一致
+    let mx = -sinY * fwd - cosY * strafe
+    let mz = cosY * fwd - sinY * strafe
+    const len = Math.hypot(mx, mz)
+    if (len > 1e-4) {
+      mx /= len
+      mz /= len
+    }
+
+    const speed = sneak ? SNEAK_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED
+    const targetVx = mx * speed
+    const targetVz = mz * speed
+    // 地面响应快、空中控制弱（贴近原版惯性）
+    const accel = p.onGround ? 14 : 3.2
+    this.vx += (targetVx - this.vx) * Math.min(1, accel * dt)
+    this.vz += (targetVz - this.vz) * Math.min(1, accel * dt)
+
+    if (this.keys.has('Space') && p.onGround) {
+      this.vy = JUMP_VELOCITY
+      p.onGround = false
+    }
+    this.vy = Math.max(-TERMINAL_VELOCITY, this.vy - GRAVITY * dt)
+
+    const beforeX = p.x
+    const beforeY = p.y
+    const beforeZ = p.z
+
+    this.moveAxis('x', this.vx * dt)
+    this.moveAxis('z', this.vz * dt)
+    p.onGround = false
+    this.moveAxis('y', this.vy * dt)
+
+    // 落到地面时归零竖直速度，避免持续累积
+    if (p.onGround && this.vy < 0) this.vy = 0
+    if (Math.abs(this.vx) < 0.002) this.vx = 0
+    if (Math.abs(this.vz) < 0.002) this.vz = 0
+
+    const moved = Math.abs(p.x - beforeX) > 1e-5 || Math.abs(p.y - beforeY) > 1e-5 || Math.abs(p.z - beforeZ) > 1e-5
+    this.updateTarget()
+    if (moved) this.opts.onMove({ ...p })
+  }
+
+  private collidesAt(x: number, y: number, z: number): boolean {
+    const minX = Math.floor(x - PLAYER_HALF_WIDTH)
+    const maxX = Math.floor(x + PLAYER_HALF_WIDTH)
+    const minY = Math.floor(y)
+    const maxY = Math.floor(y + PLAYER_HEIGHT)
+    const minZ = Math.floor(z - PLAYER_HALF_WIDTH)
+    const maxZ = Math.floor(z + PLAYER_HALF_WIDTH)
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let by = minY; by <= maxY; by++) {
+        for (let bz = minZ; bz <= maxZ; bz++) {
+          if (isSolid(this.opts.getBlock(bx, by, bz))) return true
+        }
+      }
+    }
+    return false
+  }
+
+  /** 逐轴推进并在碰撞处贴合，小步长避免高速穿模 */
+  private moveAxis(axis: 'x' | 'y' | 'z', delta: number): void {
+    if (delta === 0) return
+    const p = this.pose
+    let remaining = delta
+    const sign = Math.sign(delta)
+    while (Math.abs(remaining) > 1e-6) {
+      const step = sign * Math.min(Math.abs(remaining), MAX_STEP)
+      const nx = axis === 'x' ? p.x + step : p.x
+      const ny = axis === 'y' ? p.y + step : p.y
+      const nz = axis === 'z' ? p.z + step : p.z
+      if (this.collidesAt(nx, ny, nz)) {
+        if (axis === 'y') {
+          if (sign < 0) p.onGround = true
+          this.vy = 0
+        } else if (axis === 'x') {
+          this.vx = 0
+        } else {
+          this.vz = 0
+        }
+        return
+      }
+      p.x = nx
+      p.y = ny
+      p.z = nz
+      remaining -= step
+    }
+    if (axis === 'y' && sign < 0) {
+      // 贴地判定：脚下 1cm 内有实心方块
+      p.onGround = this.collidesAt(p.x, p.y - 0.02, p.z)
+    }
+  }
+
+  // ---------- 视线与交互 ----------
+
+  /** 眼睛位置 */
+  eye(): [number, number, number] {
+    return [this.pose.x, this.pose.y + EYE_HEIGHT, this.pose.z]
+  }
+
+  /** 视线单位方向（MC 语义：yaw 0 面向 +Z，pitch 正为低头） */
+  direction(): [number, number, number] {
+    return viewDirection(this.pose.yaw, this.pose.pitch)
+  }
+
+  /** DDA 体素遍历，返回第一个非空气方块及进入面法线 */
+  raycast(maxDistance = REACH): RayHit | null {
+    const [ox, oy, oz] = this.eye()
+    const [dx, dy, dz] = this.direction()
+    return raycastVoxels(this.opts.getBlock, ox, oy, oz, dx, dy, dz, maxDistance)
+  }
+
+  private updateTarget(): void {
+    const hit = this.raycast()
+    this.target = hit
+    const k = hit ? `${hit.x},${hit.y},${hit.z},${hit.nx},${hit.ny},${hit.nz}` : ''
+    if (k !== this.lastTargetKey) {
+      this.lastTargetKey = k
+      this.opts.onTargetChange(hit)
+    }
+  }
+
+  private tryBreak(): void {
+    const now = performance.now()
+    if (now - this.lastBreakAt < BREAK_COOLDOWN_MS) return
+    const hit = this.raycast()
+    if (!hit) return
+    this.lastBreakAt = now
+    this.opts.onBreak(hit.x, hit.y, hit.z)
+  }
+
+  private tryPlace(): void {
+    const now = performance.now()
+    if (now - this.lastPlaceAt < PLACE_COOLDOWN_MS) return
+    const hit = this.raycast()
+    if (!hit) return
+    const x = hit.x + hit.nx
+    const y = hit.y + hit.ny
+    const z = hit.z + hit.nz
+    // 不允许把方块放进自己身体里
+    if (this.overlapsPlayer(x, y, z)) return
+    this.lastPlaceAt = now
+    this.opts.onPlace(x, y, z)
+  }
+
+  private overlapsPlayer(x: number, y: number, z: number): boolean {
+    const p = this.pose
+    return (
+      x + 1 > p.x - PLAYER_HALF_WIDTH &&
+      x < p.x + PLAYER_HALF_WIDTH &&
+      y + 1 > p.y &&
+      y < p.y + PLAYER_HEIGHT &&
+      z + 1 > p.z - PLAYER_HALF_WIDTH &&
+      z < p.z + PLAYER_HALF_WIDTH
+    )
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const [target, type, fn] of this.handlers) target.removeEventListener(type, fn)
+    this.handlers.length = 0
+    this.keys.clear()
+  }
+}
+
+export function wrapDeg(v: number): number {
+  const r = v % 360
+  return r < 0 ? r + 360 : r
+}
+
+/** 视角方向单位向量（MC 语义：yaw 0 面向 +Z，pitch 正为低头） */
+export function viewDirection(yawDeg: number, pitchDeg: number): [number, number, number] {
+  const yawRad = (yawDeg * Math.PI) / 180
+  const pitchRad = (pitchDeg * Math.PI) / 180
+  const cosP = Math.cos(pitchRad)
+  return [-Math.sin(yawRad) * cosP, -Math.sin(pitchRad), Math.cos(yawRad) * cosP]
+}
+
+export type BlockGetter = (x: number, y: number, z: number) => number
+
+/**
+ * 纯函数 DDA 体素射线遍历（不依赖 DOM，可直接单测）。
+ * 从 (ox,oy,oz) 沿单位方向 (dx,dy,dz) 前进，返回第一个非空气方块及其进入面的法线。
+ */
+export function raycastVoxels(
+  getBlock: BlockGetter,
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDistance = REACH,
+): RayHit | null {
+  let x = Math.floor(ox)
+  let y = Math.floor(oy)
+  let z = Math.floor(oz)
+  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0
+  const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0
+  const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0
+
+  const tDeltaX = stepX === 0 ? Infinity : Math.abs(1 / dx)
+  const tDeltaY = stepY === 0 ? Infinity : Math.abs(1 / dy)
+  const tDeltaZ = stepZ === 0 ? Infinity : Math.abs(1 / dz)
+
+  const boundary = (o: number, i: number, step: number): number =>
+    step > 0 ? i + 1 - o : step < 0 ? o - i : Infinity
+
+  let tMaxX = stepX === 0 ? Infinity : boundary(ox, x, stepX) * tDeltaX
+  let tMaxY = stepY === 0 ? Infinity : boundary(oy, y, stepY) * tDeltaY
+  let tMaxZ = stepZ === 0 ? Infinity : boundary(oz, z, stepZ) * tDeltaZ
+
+  let nx = 0
+  let ny = 0
+  let nz = 0
+  let t = 0
+
+  while (t <= maxDistance) {
+    const id = getBlock(x, y, z)
+    if (id !== 0) return { x, y, z, nx, ny, nz, id }
+    if (tMaxX < tMaxY && tMaxX < tMaxZ) {
+      x += stepX
+      t = tMaxX
+      tMaxX += tDeltaX
+      nx = -stepX
+      ny = 0
+      nz = 0
+    } else if (tMaxY < tMaxZ) {
+      y += stepY
+      t = tMaxY
+      tMaxY += tDeltaY
+      nx = 0
+      ny = -stepY
+      nz = 0
+    } else {
+      z += stepZ
+      t = tMaxZ
+      tMaxZ += tDeltaZ
+      nx = 0
+      ny = 0
+      nz = -stepZ
+    }
+  }
+  return null
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v
+}
+
+function mod(v: number, n: number): number {
+  return ((v % n) + n) % n
+}

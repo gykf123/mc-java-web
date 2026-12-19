@@ -1,0 +1,156 @@
+// 程序化像素纹理图集：16px/格，16 列 × 2 行。不依赖外部图片资源，
+// 保证仓库零二进制资源、Pages 直接可用。采样用 NearestFilter + 关闭 mipmap。
+import * as THREE from 'three'
+import { TILE_NAMES, type TileName } from '../world/blocks'
+import { ATLAS_TILE_PX, ATLAS_COLS, ATLAS_ROWS } from './uv'
+
+export { ATLAS_TILE_PX, ATLAS_COLS, ATLAS_ROWS, tileIndex, tileUV } from './uv'
+
+/** 确定性伪随机，保证每次生成纹理一致 */
+function hash2(x: number, y: number, seed: number): number {
+  let h = x * 374761393 + y * 668265263 + seed * 2654435761
+  h = (h ^ (h >>> 13)) * 1274126177
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967296
+}
+
+type RGBA = [number, number, number, number]
+type Painter = (x: number, y: number, rnd: (x: number, y: number) => number) => RGBA
+
+const shade = (r: number, g: number, b: number, d: number, a = 255): RGBA => [
+  Math.max(0, Math.min(255, Math.round(r + d))),
+  Math.max(0, Math.min(255, Math.round(g + d))),
+  Math.max(0, Math.min(255, Math.round(b + d))),
+  a,
+]
+
+const noiseTile = (r: number, g: number, b: number, amp: number, _seed: number): Painter => (x, y, rnd) => {
+  const d = (rnd(x, y) - 0.5) * amp
+  return shade(r, g, b, d)
+}
+
+const PAINTERS: Record<TileName, Painter> = {
+  stone: noiseTile(127, 127, 127, 26, 1),
+  dirt: noiseTile(134, 96, 67, 22, 2),
+  grass_top: (x, y, rnd) => {
+    const d = (rnd(x, y) - 0.5) * 34
+    const edge = x === 0 || y === 0 ? -10 : 0
+    return shade(106, 158, 63, d + edge)
+  },
+  grass_side: (x, y, rnd) => {
+    const fringe = 3 + Math.floor(rnd(x, 99) * 2)
+    if (y < fringe) return shade(106, 158, 63, (rnd(x, y) - 0.5) * 26)
+    return shade(134, 96, 67, (rnd(x, y) - 0.5) * 22)
+  },
+  sand: noiseTile(219, 211, 160, 18, 4),
+  water: (x, y, rnd) => {
+    const wave = Math.sin((x + y * 0.6) * 0.9) * 8
+    return shade(58, 108, 190, wave + (rnd(x, y) - 0.5) * 10, 168)
+  },
+  log_side: (x, y, rnd) => {
+    const streak = Math.sin(x * 2.2) * 14
+    return shade(107, 79, 42, streak + (rnd(x, y) - 0.5) * 12)
+  },
+  log_top: (x, y, rnd) => {
+    const cx = x - 7.5
+    const cy = y - 7.5
+    const r = Math.sqrt(cx * cx + cy * cy)
+    const ring = Math.sin(r * 2.6) * 16
+    return shade(154, 120, 72, ring + (rnd(x, y) - 0.5) * 8)
+  },
+  leaves: (x, y, rnd) => {
+    const r = rnd(x, y)
+    if (r < 0.16) return [0, 0, 0, 0]
+    return shade(74, 122, 42, (r - 0.5) * 46, 255)
+  },
+  planks: (x, y, rnd) => {
+    const line = y % 4 === 0 ? -34 : y % 4 === 3 ? -12 : 0
+    const seam = x === 0 ? -20 : 0
+    return shade(163, 130, 79, line + seam + (rnd(x, y) - 0.5) * 12)
+  },
+  glass: (x, y) => {
+    const border = x === 0 || y === 0 || x === 15 || y === 15
+    if (border) return [200, 226, 234, 200]
+    if ((x === 2 && y === 2) || (x === 3 && y === 3) || (x === 2 && y === 3)) return [255, 255, 255, 90]
+    return [210, 235, 245, 34]
+  },
+  cobblestone: (x, y, rnd) => {
+    const cell = hash2(Math.floor(x / 4), Math.floor(y / 4), 7)
+    const d = (cell - 0.5) * 46 + (rnd(x, y) - 0.5) * 14
+    return shade(122, 122, 122, d)
+  },
+  bedrock: (x, y, rnd) => {
+    const d = (rnd(x, y) - 0.5) * 60
+    return shade(70, 70, 74, d)
+  },
+  gravel: (x, y, rnd) => {
+    const r = rnd(x, y)
+    if (r > 0.7) return shade(126, 118, 110, (r - 0.7) * 60)
+    return shade(150, 143, 135, (r - 0.5) * 44)
+  },
+  coal_ore: (x, y, rnd) => {
+    const base = shade(127, 127, 127, (rnd(x, y) - 0.5) * 24)
+    const ore = hash2(x, y, 21) > 0.78
+    return ore ? shade(38, 38, 40, (rnd(x, y) - 0.5) * 16) : base
+  },
+  iron_ore: (x, y, rnd) => {
+    const base = shade(127, 127, 127, (rnd(x, y) - 0.5) * 24)
+    const ore = hash2(x, y, 33) > 0.78
+    return ore ? shade(206, 168, 132, (rnd(x, y) - 0.5) * 18) : base
+  },
+  snow: noiseTile(240, 246, 250, 12, 9),
+}
+
+/** 生成图集像素数据（RGBA），纯函数便于单测 */
+export function buildAtlasPixels(): Uint8ClampedArray {
+  const W = ATLAS_COLS * ATLAS_TILE_PX
+  const H = ATLAS_ROWS * ATLAS_TILE_PX
+  const out = new Uint8ClampedArray(W * H * 4)
+  TILE_NAMES.forEach((name, i) => {
+    const painter = PAINTERS[name]
+    const col = i % ATLAS_COLS
+    const row = Math.floor(i / ATLAS_COLS)
+    const rnd = (x: number, y: number) => hash2(x, y, i * 31 + 5)
+    for (let y = 0; y < ATLAS_TILE_PX; y++) {
+      for (let x = 0; x < ATLAS_TILE_PX; x++) {
+        const [r, g, b, a] = painter(x, y, rnd)
+        const px = (row * ATLAS_TILE_PX + y) * W + (col * ATLAS_TILE_PX + x)
+        out[px * 4] = r
+        out[px * 4 + 1] = g
+        out[px * 4 + 2] = b
+        out[px * 4 + 3] = a
+      }
+    }
+  })
+  return out
+}
+
+/** 创建 three 纹理：最近邻、无 mipmap，保持像素风 */
+export function createAtlasTexture(): THREE.Texture {
+  const W = ATLAS_COLS * ATLAS_TILE_PX
+  const H = ATLAS_ROWS * ATLAS_TILE_PX
+  const tex = new THREE.DataTexture(buildAtlasPixels(), W, H, THREE.RGBAFormat)
+  tex.magFilter = THREE.NearestFilter
+  tex.minFilter = THREE.NearestFilter
+  tex.generateMipmaps = false
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+/** 供 HUD 用的 dataURL 图集（CSS background-position 取单格） */
+export function atlasDataURL(): string {
+  const W = ATLAS_COLS * ATLAS_TILE_PX
+  const H = ATLAS_ROWS * ATLAS_TILE_PX
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return ''
+  const img = ctx.createImageData(W, H)
+  img.data.set(buildAtlasPixels())
+  ctx.putImageData(img, 0, 0)
+  return canvas.toDataURL('image/png')
+}

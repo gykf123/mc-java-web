@@ -1,0 +1,66 @@
+// 前端 <-> 网关 应用层消息协议（JSON 文本帧）。字段与 gateway/src/protocol/messages.ts 对齐。
+
+export interface PlayerState {
+  id: string
+  name: string
+  x: number
+  y: number
+  z: number
+  yaw: number
+  pitch: number
+}
+
+export interface RemotePlayer extends PlayerState {
+  bot?: boolean
+}
+
+export type ClientMessage =
+  | { type: 'hello'; username: string; version?: string; viewDistance?: number }
+  | { type: 'move'; x: number; y: number; z: number; yaw: number; pitch: number; onGround?: boolean }
+  | { type: 'chat'; text: string }
+  | { type: 'block_set'; x: number; y: number; z: number; id: number }
+  | { type: 'viewport'; radius: number }
+  | { type: 'chunk_request'; cx: number; cz: number }
+  | { type: 'ping'; t: number }
+
+export type ServerMessage =
+  | {
+      type: 'welcome'
+      mode: 'offline' | 'live'
+      version: string
+      protocolVersion: number
+      seed: number
+      chunkSize: number
+      worldHeight: number
+      minY: number
+      seaLevel: number
+      renderRadius: number
+      player: PlayerState
+      motd: string
+      notice: string
+    }
+  | { type: 'chunk'; cx: number; cz: number; cols: string }
+  | { type: 'players'; players: RemotePlayer[] }
+  | { type: 'player_move'; player: RemotePlayer }
+  | { type: 'player_leave'; id: string }
+  | { type: 'entity_delta'; id: string; dx: number; dy: number; dz: number }
+  | { type: 'chat'; from: string; text: string; ts: number }
+  | { type: 'block_set'; x: number; y: number; z: number; id: number; by?: string }
+  | { type: 'teleport'; x: number; y: number; z: number; yaw: number; pitch: number }
+  | { type: 'health'; health: number; food: number; saturation: number }
+  | { type: 'gamemode'; mode: number }
+  | { type: 'error'; code: string; message: string }
+  | { type: 'pong'; t: number }
+
+export function parseServerMessage(raw: string): ServerMessage | null {
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+  const m = data as { type?: unknown }
+  if (typeof m.type !== 'string') return null
+  return data as ServerMessage
+}

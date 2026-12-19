@@ -1,0 +1,384 @@
+// HUD 与界面层：开始页（9-slice 按钮/输入框）、准星、血条/饥饿、快捷栏、手持物、
+// 聊天框、Tab 玩家列表、F3 调试信息、连接状态与离线演示横幅。
+// 图集瓦片用作方块图标（image-rendering: pixelated 保持像素风）。
+import { atlasDataURL, ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../textures/atlas'
+import { HOTBAR, blockDef, type TileName } from '../world/blocks'
+import type { RemotePlayer } from '../net/protocol'
+
+export interface HudCallbacks {
+  onJoin: (username: string, gateway: string, viewDistance: number) => void
+  onChatSubmit: (text: string) => void
+  onChatClose: () => void
+  onRetry: () => void
+}
+
+const EL = (tag: string, cls?: string, text?: string): HTMLElement => {
+  const el = document.createElement(tag)
+  if (cls) el.className = cls
+  if (text !== undefined) el.textContent = text
+  return el
+}
+
+/** 用图集渲染一个方块图标（尺寸 px，像素化） */
+export function tileIcon(tile: TileName, size: number, atlasUrl: string): HTMLElement {
+  const i = tileIndex(tile)
+  const col = i % ATLAS_COLS
+  const row = Math.floor(i / ATLAS_COLS)
+  const scale = size / ATLAS_TILE_PX
+  const el = EL('span', 'tile-icon')
+  el.style.width = `${size}px`
+  el.style.height = `${size}px`
+  el.style.backgroundImage = `url(${atlasUrl})`
+  el.style.backgroundSize = `${ATLAS_COLS * ATLAS_TILE_PX * scale}px ${ATLAS_ROWS * ATLAS_TILE_PX * scale}px`
+  el.style.backgroundPosition = `${-col * size}px ${-row * size}px`
+  return el
+}
+
+export class Hud {
+  readonly root: HTMLElement
+  private readonly overlay: HTMLElement
+  private readonly atlasUrl: string
+  private cb: HudCallbacks | null = null
+
+  private readonly notice = EL('div', 'notice')
+  private readonly statsLine = EL('div', 'stats-line')
+  private readonly debugBox = EL('pre', 'debug')
+  private readonly chatLog = EL('div', 'chat-log')
+  private readonly chatInput = document.createElement('input')
+  private readonly chatBox = EL('div', 'chat-box')
+  private readonly playerList = EL('div', 'player-list')
+  private readonly crosshair = EL('div', 'crosshair')
+  private readonly hearts = EL('div', 'hearts')
+  private readonly foods = EL('div', 'foods')
+  private readonly hotbar = EL('div', 'hotbar')
+  private readonly held = EL('div', 'held')
+  private readonly toastBox = EL('div', 'toast')
+  private readonly lockHint = EL('div', 'lock-hint', '点击画面锁定鼠标 · F3 调试 · T 聊天')
+  private debugVisible = false
+  private chatOpen = false
+  private toastTimer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(hudRoot: HTMLElement, overlay: HTMLElement) {
+    this.root = hudRoot
+    this.overlay = overlay
+    this.atlasUrl = atlasDataURL()
+
+    // ----- HUD 结构 -----
+    hudRoot.innerHTML = ''
+    hudRoot.append(this.notice, this.debugBox, this.playerList, this.chatLog, this.chatBox, this.statsLine)
+    const bottom = EL('div', 'hud-bottom')
+    const bars = EL('div', 'bars')
+    bars.append(this.hearts, this.foods)
+    bottom.append(bars, this.hotbar)
+    hudRoot.append(this.crosshair, bottom, this.held, this.toastBox, this.lockHint)
+    this.held.style.backgroundImage = `url(${this.atlasUrl})`
+    this.debugBox.hidden = true
+    this.playerList.hidden = true
+    this.chatLog.hidden = false
+    this.chatBox.hidden = true
+    this.lockHint.hidden = true
+
+    this.chatInput.type = 'text'
+    this.chatInput.maxLength = 256
+    this.chatInput.placeholder = '输入聊天内容，回车发送，Esc 取消'
+    this.chatInput.autocomplete = 'off'
+    this.chatBox.append(this.chatInput)
+    this.chatInput.addEventListener('keydown', (ev) => {
+      ev.stopPropagation()
+      if (ev.key === 'Enter') {
+        ev.preventDefault()
+        const text = this.chatInput.value.trim()
+        this.closeChat()
+        if (text) this.cb?.onChatSubmit(text)
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault()
+        this.closeChat()
+      }
+    })
+    this.chatInput.addEventListener('blur', () => {
+      if (this.chatOpen) this.closeChat()
+    })
+
+    this.buildHearts()
+    this.buildFoods()
+    this.buildHotbar()
+    this.buildOverlay()
+  }
+
+  setCallbacks(cb: HudCallbacks): void {
+    this.cb = cb
+  }
+
+  // ---------- 开始页 ----------
+
+  private buildOverlay(): void {
+    const panel = EL('div', 'panel')
+    const title = EL('h1', 'title', 'MINECRAFT JAVA WEB')
+    const sub = EL('div', 'subtitle', '浏览器内加入 Minecraft Java 服务器 · 1.20.x')
+
+    const form = EL('div', 'form')
+    const userRow = EL('label', 'field')
+    userRow.append(EL('span', 'label', '用户名'))
+    const userInput = document.createElement('input')
+    userInput.className = 'mc-input'
+    userInput.id = 'username'
+    userInput.maxLength = 16
+    userInput.spellcheck = false
+    userInput.autocomplete = 'off'
+    userInput.placeholder = 'Steve（3-16 位字母数字下划线）'
+    userInput.value = 'Steve'
+    userRow.append(userInput)
+
+    const gwRow = EL('label', 'field')
+    gwRow.append(EL('span', 'label', '网关地址'))
+    const gwInput = document.createElement('input')
+    gwInput.className = 'mc-input'
+    gwInput.id = 'gateway'
+    gwInput.spellcheck = false
+    gwInput.autocomplete = 'off'
+    gwInput.placeholder = 'wss://api.example.com（留空则自动探测）'
+    gwRow.append(gwInput)
+
+    const serverRow = EL('label', 'field')
+    serverRow.append(EL('span', 'label', '目标服务器'))
+    const serverInput = document.createElement('input')
+    serverInput.className = 'mc-input'
+    serverInput.id = 'target'
+    serverInput.readOnly = true
+    serverInput.value = '由网关决定（离线演示：内置世界；live：MC_HOST:MC_PORT）'
+    serverRow.append(serverInput)
+
+    const vdRow = EL('label', 'field')
+    vdRow.append(EL('span', 'label', '视距（区块）'))
+    const vdInput = document.createElement('input')
+    vdInput.className = 'mc-input'
+    vdInput.id = 'viewdistance'
+    vdInput.type = 'number'
+    vdInput.min = '1'
+    vdInput.max = '4'
+    vdInput.value = '3'
+    vdRow.append(vdInput)
+
+    form.append(userRow, gwRow, serverRow, vdRow)
+
+    const status = EL('div', 'status')
+    status.id = 'join-status'
+    const joinBtn = EL('button', 'mc-button primary', '加入世界') as HTMLButtonElement
+    joinBtn.id = 'join-button'
+    joinBtn.type = 'button'
+    const retryBtn = EL('button', 'mc-button', '重新连接') as HTMLButtonElement
+    retryBtn.type = 'button'
+    retryBtn.hidden = true
+    const row = EL('div', 'button-row')
+    row.append(joinBtn, retryBtn)
+
+    const foot = EL(
+      'div',
+      'foot',
+      '离线演示模式使用网关内置世界与本地机器人；live 模式要求网关能出站访问 MC 服务器端口。仓库零密钥，凭证只来自环境变量。',
+    )
+    panel.append(title, sub, form, row, status, foot)
+    this.overlay.innerHTML = ''
+    this.overlay.append(panel)
+
+    joinBtn.addEventListener('click', () => {
+      const username = userInput.value.trim()
+      const gateway = gwInput.value.trim()
+      const vd = Math.min(4, Math.max(1, Math.round(Number(vdInput.value) || 3)))
+      if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) {
+        this.setJoinStatus('用户名需为 3-16 位字母、数字或下划线', true)
+        userInput.focus()
+        return
+      }
+      if (gateway && !/^wss?:\/\//i.test(gateway)) {
+        this.setJoinStatus('网关地址必须以 ws:// 或 wss:// 开头', true)
+        gwInput.focus()
+        return
+      }
+      this.setJoinStatus('正在连接网关…')
+      this.cb?.onJoin(username, gateway, vd)
+    })
+    retryBtn.addEventListener('click', () => this.cb?.onRetry())
+    userInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') joinBtn.click()
+    })
+  }
+
+  setJoinStatus(text: string, isError = false): void {
+    const el = this.overlay.querySelector('#join-status')
+    if (!el) return
+    el.textContent = text
+    el.classList.toggle('error', isError)
+  }
+
+  showRetry(show: boolean): void {
+    const btns = this.overlay.querySelectorAll<HTMLButtonElement>('.mc-button')
+    if (btns.length >= 2) btns[1].hidden = !show
+  }
+
+  showOverlay(): void {
+    this.overlay.hidden = false
+    this.root.hidden = true
+    if (document.pointerLockElement) document.exitPointerLock()
+  }
+
+  hideOverlay(): void {
+    this.overlay.hidden = true
+    this.root.hidden = false
+  }
+
+  // ---------- 状态显示 ----------
+
+  setConnection(label: string, mode: 'connecting' | 'open' | 'closed', detail?: string): void {
+    this.statsLine.textContent = detail ? `${label} · ${detail}` : label
+    this.statsLine.dataset.mode = mode
+  }
+
+  setNotice(notice: string, motd: string, mode: 'offline' | 'live'): void {
+    this.notice.textContent = mode === 'offline' ? `${notice} · ${motd}` : `${motd}`
+    this.notice.classList.toggle('offline', mode === 'offline')
+  }
+
+  setLockHint(visible: boolean): void {
+    this.lockHint.hidden = !visible
+  }
+
+  openChat(): void {
+    if (!this.root.hidden) this.chatBox.hidden = false
+    this.chatOpen = true
+    this.chatInput.value = ''
+    this.chatInput.focus()
+  }
+
+  closeChat(): void {
+    this.chatOpen = false
+    this.chatBox.hidden = true
+    this.chatInput.blur()
+    this.cb?.onChatClose()
+  }
+
+  get isChatOpen(): boolean {
+    return this.chatOpen
+  }
+
+  addChat(from: string, text: string): void {
+    const line = EL('div', 'chat-line')
+    const who = EL('span', 'chat-from', from)
+    const body = EL('span', 'chat-text', ` ${text}`)
+    line.append(who, body)
+    this.chatLog.append(line)
+    while (this.chatLog.childElementCount > 12) this.chatLog.firstElementChild?.remove()
+    // 5 秒无新消息后淡出（悬停时 CSS 保持可见）
+    this.chatLog.classList.remove('faded')
+    window.setTimeout(() => this.chatLog.classList.add('faded'), 5000)
+  }
+
+  toast(text: string, ms = 2500): void {
+    this.toastBox.textContent = text
+    this.toastBox.hidden = false
+    if (this.toastTimer) clearTimeout(this.toastTimer)
+    this.toastTimer = setTimeout(() => {
+      this.toastBox.hidden = true
+    }, ms)
+  }
+
+  setHealth(health: number, food: number): void {
+    const h = Math.max(0, Math.min(20, Math.round(health)))
+    const f = Math.max(0, Math.min(20, Math.round(food)))
+    this.hearts.dataset.value = String(h)
+    this.foods.dataset.value = String(f)
+    this.hearts.querySelectorAll('.heart').forEach((el, i) => {
+      el.classList.toggle('full', i * 2 + 2 <= h)
+      el.classList.toggle('half', i * 2 + 1 === h)
+    })
+    this.foods.querySelectorAll('.food').forEach((el, i) => {
+      el.classList.toggle('full', i * 2 + 2 <= f)
+      el.classList.toggle('half', i * 2 + 1 === f)
+    })
+  }
+
+  setHotbar(index: number): void {
+    const i = ((index % 9) + 9) % 9
+    this.hotbar.dataset.selected = String(i)
+    document.body.dataset.hotbar = String(i)
+    this.hotbar.querySelectorAll('.slot').forEach((el, j) => el.classList.toggle('selected', j === i))
+    const id = HOTBAR[i] ?? HOTBAR[0]
+    this.setHeld(id)
+  }
+
+  private setHeld(id: number): void {
+    const def = blockDef(id)
+    const tileIdx = tileIndex(def.top)
+    const col = tileIdx % ATLAS_COLS
+    const row = Math.floor(tileIdx / ATLAS_COLS)
+    const S = 64
+    this.held.style.backgroundSize = `${ATLAS_COLS * S}px ${ATLAS_ROWS * S}px`
+    this.held.style.backgroundPosition = `${-col * S}px ${-row * S}px`
+  }
+
+  setPlayers(players: RemotePlayer[]): void {
+    this.playerList.innerHTML = ''
+    const head = EL('div', 'player-list-head', `在线玩家（${players.length}）`)
+    this.playerList.append(head)
+    for (const p of players) {
+      const line = EL('div', 'player-line')
+      line.append(EL('span', 'player-name', p.name), EL('span', 'player-dist', `${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)}`))
+      this.playerList.append(line)
+    }
+  }
+
+  togglePlayerList(): void {
+    this.playerList.hidden = !this.playerList.hidden
+  }
+
+  toggleDebug(): void {
+    this.debugVisible = !this.debugVisible
+    this.debugBox.hidden = !this.debugVisible
+  }
+
+  setDebug(lines: string[] | null): void {
+    if (!this.debugVisible || !lines) return
+    this.debugBox.textContent = lines.join('\n')
+  }
+
+  get isDebugVisible(): boolean {
+    return this.debugVisible
+  }
+
+  // ---------- 内部构建 ----------
+
+  private buildHearts(): void {
+    this.hearts.innerHTML = ''
+    this.hearts.title = '生命值'
+    for (let i = 0; i < 10; i++) {
+      const el = EL('span', 'heart')
+      el.style.setProperty('--i', String(i))
+      this.hearts.append(el)
+    }
+    this.hearts.dataset.value = '20'
+  }
+
+  private buildHotbar(): void {
+    this.hotbar.innerHTML = ''
+    HOTBAR.forEach((id, i) => {
+      const def = blockDef(id)
+      const slot = EL('div', 'slot')
+      slot.style.setProperty('--i', String(i))
+      slot.title = def.label
+      slot.append(tileIcon(def.top, 32, this.atlasUrl))
+      this.hotbar.append(slot)
+    })
+    this.setHotbar(0)
+  }
+
+  private buildFoods(): void {
+    this.foods.innerHTML = ''
+    this.foods.title = '饥饿值'
+    for (let i = 0; i < 10; i++) {
+      const el = EL('span', 'food')
+      el.style.setProperty('--i', String(i))
+      this.foods.append(el)
+    }
+    this.foods.dataset.value = '20'
+  }
+}
