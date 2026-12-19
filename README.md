@@ -1,74 +1,257 @@
 # Minecraft Java Web Client
 
-> 在浏览器里加入 Minecraft Java 版服务器：Three.js 前端 + Node 协议网关 + GitHub Pages + VPS。
-> 项目处于早期迭代中（M1 调研完成）。**VPS / 域名 / 目标服务器待用户提供**，相关分支标注 ⏳，离线演示模式可独立运行验收。
+> 在浏览器里加入 Minecraft Java 版服务器：Three.js 前端 + Node 协议网关 + Paper 插件中继 + GitHub Pages / VPS 部署。
+
+**两种后端形态，同一套前端：**
+
+| 形态 | 部署方式 | 适用场景 |
+|---|---|---|
+| **A. Node 网关（VPS）** | 浏览器 → `wss://api.<domain>` → Node 网关 → TCP → 任意 MC Java 服务器 | 任意服务器（含 Vanilla/Fabric/Forge/代理） |
+| **B. Paper 插件中继** | jar 丢进 `plugins/` 重启即完成，无需 VPS、无需额外配置 | Paper / Purpur 系服务端，腐竹零运维 |
+
+前端只负责渲染与输入，后端负责登录、加密、压缩、编解码。浏览器没有裸 TCP 能力，所以后端不可省略。
+
+---
 
 ## 访问地址
 
 | 入口 | 地址 | 状态 |
 |---|---|---|
-| 前端（GitHub Pages） | `https://mc.example.com`（自定义域待绑定） | ⏳ 待域名 |
+| 前端（GitHub Pages） | `https://mc.example.com`（自定义域待绑定；当前可用 `https://gykf123.github.io/mc-java-web/`） | 🟡 Pages 流水线已发布，自定义域 ⏳ 待域名 |
 | 网关（VPS WSS） | `wss://api.example.com`（A 记录待接入） | ⏳ 待 VPS |
-| 本地离线演示 | `http://localhost:5173` | ✅ 可运行 |
+| Paper 插件中继 | 由插件在服务器控制台打印体验链接 | 🟡 jar 已构建，运行时验收 ⏳ 待 Paper 环境 |
+| 本地离线演示 | `http://localhost:5173` | ✅ 可运行，页面显著标注「非真实服务器连接」 |
+
+> **诚实说明**：VPS、域名 DNS、Pages 自定义域、目标服务器登录账号均**待用户提供**。
+> 离线演示模式是完整可玩的（不是占位页面），但与真实服务器无关，页面上有明确标注。
+
+---
 
 ## 架构
 
 ```
-浏览器(Three.js渲染+输入) --wss--> [VPS Nginx 443 TLS] --> [Node 网关 minecraft-protocol] --> TCP --> MC Java 服务器
-        |                              Origin 白名单            每会话 WS<->TCP 双端            |
-    Pages 静态托管                    仅放行 mc.example.com     worker_threads 解压/解析      出站 25565
-  mc.example.com                                                                       (不可达则离线演示)
+   玩家浏览器  https://mc.example.com  (GitHub Pages 静态托管)
+        │
+        │  渲染 Three.js + 输入(WASD / 鼠标锁定 / 滚轮)
+        │
+        ├── wss://api.example.com ──────────────┐
+        │   跨域 WSS，Origin 严格白名单          │
+        │                                        ▼
+        │                        ┌──────────────────────────────┐
+        │                        │ VPS · Nginx (443 TLS)        │
+        │                        │  /ws → 反代 127.0.0.1:3001   │
+        │                        │  Origin 校验 + HSTS          │
+        │                        │ ┌──────────────────────────┐ │
+        │                        │ │ Node 网关                 │ │
+        │                        │ │ 每会话 = WS ⇄ TCP 双端    │ │
+        │                        │ │ 令牌桶限速 / 会话上限      │ │
+        │                        │ │ 区块流式转发不堆积         │ │
+        │                        │ └───────────┬──────────────┘ │
+        │                        └─────────────┼────────────────┘
+        │                                      │ 出站 TCP 25565
+        │                                      ▼
+        │                          [Minecraft Java 服务器]
+        │
+        └── ws://<mc-host>:8081 ─────────────────┐
+            (Paper 插件形态，可挂 Nginx TLS)     ▼
+                                    ┌──────────────────────────┐
+                                    │ Paper 进程内 McWebRelay   │
+                                    │  观察者会话 + 主线程读区块 │
+                                    └──────────────────────────┘
+
+  无 VPS 时：网关内置世界 + 本地机器人 → 离线演示模式（页面标注）
 ```
 
-完整设计见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+完整设计（方案对比、出站探测、DNS/TLS、跨域、插件章节）见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
-## 当前状态 / 进度
+---
 
-- [x] M1 调研选型与架构文档（含出站探测结论模板、域名/TLS 规划、跨域方案）
-- [x] 仓库初始化（README / LICENSE / .gitignore / docker-compose，零密钥）
-- [ ] M2 前端 + 网关 + Nginx + 两条 Actions 骨架
-- [ ] M3 最小链路（离线演示：内置世界 + 本地机器人，渲染出一个方块）
-- [ ] M4 增量迭代（移动 → 地形 → 方块交互 → 聊天 → 多人 → HUD → 性能 → 重连）
-- [ ] M5 测试（单测 / 集成 / E2E / 跨域 / 基准）与文档
-- [ ] M6 部署（Pages 前端 + VPS 网关），真实连接验收
+## 当前进度
+
+- [x] **M1** 调研选型与架构文档（方案 A/B/C/D、出站探测判定、DNS/TLS 规划、跨域白名单）
+- [x] **M2** 骨架：Vite+TS 前端、Node 网关、Nginx、Docker Compose、两条 GitHub Actions
+- [x] **M3** 最小链路：WS → 网关 → 内置世界 → 屏幕出方块（离线演示模式）
+- [x] **M4** 增量迭代：移动 / 地形 / 挖掘放置 / 聊天 / 多人实体 / HUD / 性能 / 手动重连
+- [x] **M5** 测试与文档：单测 98 项、E2E 17 项、基准、验收清单、复刻清单
+- [x] **M6** Paper 插件形态中继（源码 + 可构建 jar + 控制台体验链接）
+- [ ] **M7** 真实服务器验收（VPS + 域名 + 账号）⏳ 待用户提供
+- [ ] **M8** 真实 Paper 服务端运行时验收 ⏳ 待环境
+
+---
+
+## Paper 插件中继（腐竹最快路径）
+
+### 构建
+
+需要 JDK 17+ 与 Maven 3.9+：
+
+```bash
+mvn -f paper-plugin/pom.xml package
+# 产物：paper-plugin/target/McWebRelay-0.1.0.jar
+# 中央仓库慢时用仓库内 settings（本地仓库固定到 .cache/m2）：
+mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
+```
+
+`paper-api` 与 `gson` 为 `provided`（服务端自带），`Java-WebSocket` 已 shade 进 jar。
+
+### 安装
+
+1. 把 `McWebRelay-0.1.0.jar` 拷到 Paper 服务器的 `plugins/` 目录；
+2. 重启服务器；
+3. 控制台会打印醒目横幅与**可点击的在线体验链接**（含前端地址 + 中继 WS 地址）；
+4. 把链接发给玩家，打开网页、输入昵称即可进服。
+
+无需 VPS、无需装 Node、无需改服务端配置。
+
+### 配置（`plugins/McWebRelay/config.yml`，首次启动自动生成）
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 是否启用中继 |
+| `bind-address` | `0.0.0.0` | 监听网卡；挂 Nginx 时建议 `127.0.0.1` |
+| `port` | `8081` | 插件 WS 端口 |
+| `public-host` | `mc.example.com` | 只用于拼装体验链接 |
+| `public-port` | `8081` | 经 Nginx + TLS 时改 `443` |
+| `public-frontend-url` | 空（回退 `https://mc.example.com`） | 部署自己的前端后必改 |
+| `allowed-origins` | `http://localhost:5173`、`http://127.0.0.1:5173` | Origin 精确白名单，**禁止通配**，空 Origin 拒绝 |
+| `max-sessions` | `8` | 并发浏览器会话上限 |
+| `rate-limit-per-second` | `60` | 单会话令牌桶 |
+| `render-radius` | `3` | 区块下发半径（1–8） |
+| `base-y` | `0` | 区块窗口基座，**保持 0**（前端世界 128 层从 y=0 起） |
+| `chunk-interval-ticks` | `4` | 每 N tick 给每会话发一块 |
+| `notice` | 观察者模式说明 | 前端 HUD 公告条文案 |
+
+运维命令：`/mcweb <link|status|reload>`（权限 `mcwebrelay.admin`，默认 OP）。
+
+### 限制（诚实说明）
+
+- 仅 Paper / Purpur / 兼容 Bukkit 插件的服务端可用；Vanilla、Fabric、Forge、Velocity/BungeeCord 请用方案 A。
+- 需要服务端额外开放一个端口给中继；单端口托管商需自行把中继反代到 443 的子路径。
+- 浏览器用户是**观察者幽灵实体**：可自由移动、挖掘、放置、聊天，但不进入 Bukkit 玩家列表，不受饥饿/反作弊影响。
+
+---
 
 ## 已验证版本矩阵
 
-| MC 版本 | 状态 |
-|---|---|
-| 1.20.x | ⏳ 待测（VPS/服务器待提供） |
+| MC 版本 | 协议号 | 状态 |
+|---|---|---|
+| 1.20.4 | 765 | ✅ 网关默认版本，离线演示与集成测试通过 |
+| 1.20.x 其他小版本 | 763–765 | 🟡 依赖 `minecraft-data` 映射，未逐版本实测 |
+| 1.21.4 | 775 | ⏳ 真实测试服实测协议号为 775，`minecraft-data` 3.120.0 暂无映射，需升级依赖或等上游支持 |
 
-不支持的版本会在登录前明确提示。
+不支持的版本会在登录阶段明确报错并回传 `error` 消息到前端，不会静默失败。
 
-## DNS 与部署步骤（待用户提供域名后执行）
+---
 
-1. **DNS**
-   - `mc.example.com` → CNAME → `<user>.github.io`（Pages 自定义域，按 GitHub 提示加 TXT 验证）。
-   - `api.example.com` → A → VPS 公网 IP。
-2. **Pages 前端**：`.github/workflows/deploy-pages.yml` 构建 `frontend/` 并用 `actions/deploy-pages` 发布；Settings → Pages → Custom domain 绑定 `mc.example.com`。
-3. **VPS 网关**：`.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST/USER/PORT/SSH_KEY`、`DOMAIN`）SSH 到 VPS 执行 `git pull && docker compose up -d --build`；certbot 为 `api.example.com` 签证书。
-4. **回退**：若 Pages 自定义域不可用，前端改由 VPS Nginx 同机托管，更新本 README 说明原因。
+## 协议（前端 ⇄ 网关，应用层 JSON）
 
-## 本地运行（离线演示模式，无需 VPS）
+**C → S**：`hello` · `move` · `chat` · `block_set` · `viewport` · `chunk_request` · `ping`
+**S → C**：`welcome` · `chunk` · `players` · `player_move` · `player_leave` · `entity_delta` · `chat` · `block_set` · `teleport` · `health` · `gamemode` · `error` · `pong`
+
+约束：用户名 `^[A-Za-z0-9_]{3,16}$`，聊天 ≤256 字符，单帧 ≤8192 字节，令牌桶限速，Origin 白名单。
+
+前端通过 `welcome.mode` 区分后端形态（`offline` / `live` / `paper`），其余逻辑完全复用。
+
+---
+
+## 本地运行（离线演示，无需 VPS）
 
 ```bash
-# 网关
+# 网关（Node ≥22）
 cd gateway && npm install && npm run dev
+
 # 前端（另开终端）
 cd frontend && npm install && npm run dev
 ```
 
 浏览器打开 `http://localhost:5173`，页面显著标注「非真实服务器连接 · 离线演示模式」。
 
+连接真实服务器（需要可达的 MC 服务器）：
+
+```bash
+cd gateway
+MODE=live MC_HOST=your.server MC_PORT=25565 MC_VERSION=1.20.4 \
+ALLOWED_ORIGIN=http://localhost:5173 npm run dev
+```
+
+---
+
+## 测试
+
+```bash
+cd frontend && npx vitest run && npx tsc --noEmit   # 35 项单测 + 类型检查
+cd frontend && npm run e2e                          # Playwright 端到端 17 项
+cd frontend && npm run bench                        # 1080p 性能基准
+cd gateway  && npm test                             # 63 项（含集成测试）
+mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
+```
+
+最近一次结果（2026-12-19）：
+
+| 测试 | 结果 |
+|---|---|
+| 前端单测 | 35/35 通过（4 文件） |
+| 前端类型检查 | exit 0 |
+| 网关单测 + 集成 | 63/63 通过（5 文件） |
+| E2E | 17/17 通过（首屏 1249ms / 49 区块 / W 前进 2.78 格 / 挖掘放置 / 聊天回环 / 零异常） |
+| 性能基准 | 1080p 首屏 307ms、59.2 FPS、59 draw calls、JS 堆峰值 57MB、网关 RSS 95.4MB |
+| Paper 插件构建 | BUILD SUCCESS，`McWebRelay-0.1.0.jar` (237 KB) |
+
+> 基准环境**无 GPU**，走 SwiftShader 软件光栅，FPS 只能作下限参考。详见 [`docs/BENCHMARK.md`](docs/BENCHMARK.md)。
+
+---
+
+## DNS 与部署步骤（待用户提供域名后执行）
+
+### 1. DNS
+
+| 记录 | 类型 | 值 | 用途 |
+|---|---|---|---|
+| `mc.example.com` | CNAME | `gykf123.github.io` | Pages 前端（另加 GitHub 提示的 `_github-pages-challenge` TXT 验证） |
+| `api.example.com` | A | VPS 公网 IP | 网关 WSS 入口 |
+
+### 2. 前端（GitHub Pages）
+
+`.github/workflows/deploy-pages.yml` 构建 `frontend/` 并用 `actions/deploy-pages` 发布。
+仓库 Settings → Pages → Custom domain 填 `mc.example.com`，勾选 Enforce HTTPS。
+
+### 3. 网关（VPS）
+
+```bash
+# VPS 上
+git clone https://github.com/gykf123/mc-java-web.git && cd mc-java-web
+cp .env.example .env && vim .env       # 填 MC_HOST / MC_PORT / DOMAIN / ALLOWED_ORIGIN
+bash scripts/probe-outbound.sh         # 先探测出站 TCP 是否可达
+bash scripts/init-letsencrypt.sh       # certbot 为 api.<domain> 签证书
+bash scripts/render-nginx.sh           # 用真实域名渲染 nginx/mc.conf
+docker compose up -d --build
+```
+
+`docker-compose.yml` 里网关端口绑 `127.0.0.1:3001`，只经 Nginx 反代暴露；防火墙只开 22/80/443。
+CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER`/`VPS_PORT`/`VPS_SSH_KEY`/`DOMAIN`）SSH 执行部署；缺 Secrets 时 preflight 检测后跳过并输出 warning。
+
+### 4. 回退路径
+
+若 Pages 自定义域不可用或受限，前端改由 VPS Nginx 同机托管（`nginx/mc.conf` 已预留静态根），并在本 README 记录原因。
+
+---
+
 ## 安全
 
-- 仓库零密钥：私钥/token/密码只从环境变量或 GitHub Secrets 读取，`.env` 已忽略。
+- **仓库零密钥**：私钥 / token / 密码只从环境变量或 GitHub Secrets 读取，`.env` 已在 `.gitignore`。
+- 跨域 WSS 严格白名单（`map $http_origin` + 网关升级阶段校验），**禁止 `Access-Control-Allow-Origin: *`**。
 - 防火墙只开 22/80/443；网关内部端口只绑 localhost。
-- 跨域 WSS 严格白名单，网关在 WS 升级阶段校验 Origin，禁止 `*`。
+- 会话上限、单帧上限、令牌桶限速、Origin 空值拒绝。
+
+---
 
 ## 文档
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 架构与选型
-- [`docs/BENCHMARK.md`](docs/BENCHMARK.md) 性能基准（待测试）
-- [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md) 验收清单（待测试）
-- [`docs/REPLICATION.md`](docs/REPLICATION.md) 视觉复刻对照清单（待实现）
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 架构、方案选型、DNS/TLS、跨域、Paper 插件
+- [`docs/BENCHMARK.md`](docs/BENCHMARK.md) — 性能基准（渲染 / 网关资源 / 复跑方法）
+- [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md) — 验收清单（逐项状态与证据）
+- [`docs/REPLICATION.md`](docs/REPLICATION.md) — 视觉与交互复刻对照清单（含完成度计算）
+
+## License
+
+[MIT](LICENSE)

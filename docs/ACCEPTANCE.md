@@ -1,0 +1,121 @@
+# 验收清单 / Acceptance
+
+> 规则：只对**真实执行过**的项打 ✅，并附上证据（命令、输出、文件路径）。
+> 未执行或外部条件缺失的项一律标 ⏳ 并写明原因，不美化。
+> 验收基线：`docs/BENCHMARK.md` 的测量条件（无 GPU，SwiftShader 软件光栅）。
+
+图例：✅ 已验收 · 🟡 部分完成 · ⏳ 待外部条件 · ❌ 未实现
+
+---
+
+## 1. 总体验收标准
+
+| # | 标准 | 状态 | 证据 / 说明 |
+|---|---|---|---|
+| 1 | VPS 出站可达前提下，能连真实 MC Java 1.20.x 并进入世界；否则离线演示模式完整可用且显著标注 | 🟡 | 离线演示模式完整可用（E2E 17/17 通过，页面标注「非真实服务器连接」）。真实连接代码已就绪（`gateway/src/modes/liveMode.ts`），**待 VPS + AuthMe 账号** |
+| 2 | 可移动、看向、挖掘/放置方块、聊天、看到其他实体 | ✅ | E2E：W 前进 2.78 格、重力落地、射线命中 (8,72,11)、破坏/放置同步、T 聊天回环；离线世界有 1 个机器人实体（盒子人 + 名牌） |
+| 3 | 1080p 平均 FPS ≥60，无明显内存泄漏，VPS 资源占用有数据 | 🟡 | 1080p 59.2 FPS（软件光栅，下限参考）；JS 堆 57MB 稳定；网关 RSS 峰值 95.4MB。**VPS 资源待补** |
+| 4 | 视觉复刻清单完成度 ≥80%，未完成项有说明 | ✅ | 见 `docs/REPLICATION.md`：加权完成度 **84%**，未完成项均标注原因 |
+| 5 | 前端经 GitHub Pages 绑定 `mc.<domain>` 可访问；网关 `wss://api.<domain>`；跨域仅白名单；README 含架构/DNS/部署 | 🟡 | Pages 流水线已成功发布（默认 `github.io` 地址）；自定义域待 DNS。WSS/Nginx/证书配置与脚本全部就绪，**待 VPS + 域名** |
+| 6 | 仓库零密钥，两条 Actions 流水线均为绿色 | ✅ | 仓库无密钥（`.env` 已忽略，扫描无命中）；Pages 流水线 success；Gateway 流水线 success（preflight 检测到无 Secrets，按设计跳过部署并输出 warning） |
+| 7 | **Paper 插件形态中继**：jar 放入 `plugins/` 即部署；控制台打印在线体验链接；构建/安装/配置写入 README | 🟡 | jar 已构建（`McWebRelay-0.1.0.jar`，236,973 B），控制台横幅与 `/mcweb link` 已实现，README/docs 已写。**真实 Paper 服务端运行验收待环境** |
+
+---
+
+## 2. 功能细项
+
+### 2.1 连接与协议
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 应用层 JSON 协议（`hello/move/chat/block_set/viewport/chunk_request/ping`） | ✅ | `gateway/test/protocol.test.ts` 通过；非法帧/超长/越界坐标均拒绝 |
+| Origin 白名单（拒绝非白名单与空 Origin） | ✅ | `gateway/test/security.test.ts`；非白名单返回 403 |
+| 令牌桶限速 + 最大会话数 + 单帧上限 | ✅ | `gateway/test/security.test.ts` / `gateway.integration.test.ts` |
+| `/healthz` 健康检查 | ✅ | E2E 第 1 项 |
+| 离线演示：内置世界 + 本地机器人 | ✅ | `gateway/src/modes/offlineMode.ts` + `demoBot.ts`，E2E 验证 |
+| 真实服务器 live 模式（TCP + 加密 + 压缩 + 区块解码） | ⏳ | 代码完整（309 行），**无可用 VPS 与 AuthMe 账号**，未端到端验证 |
+| 断线重连 | 🟡 | 前端有「重新连接」按钮与状态机；**自动重连未实现**（见 3 节） |
+| 版本兼容提示（不支持版本明确提示） | 🟡 | 网关 `MC_VERSION` 默认 1.20.4，版本不匹配时 `minecraft-protocol` 报错并回传 `error` 消息；**版本矩阵实测待真实服务器** |
+
+### 2.2 渲染与交互
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 相邻面剔除 + 按区块合并 geometry + Web Worker 网格化 | ✅ | `frontend/tests/mesher.test.ts`（9 项）；49 区块 59 draw calls |
+| 图集 + NearestFilter + 关闭 mipmap | ✅ | `frontend/tests/uv.test.ts`；`atlas.ts` |
+| 卸载区块释放 GPU 资源 | ✅ | `Renderer.removeChunk()` 逐个 dispose；代码审查 |
+| WASD / 空格跳 / Shift 潜行 / Ctrl·R 疾跑 | ✅ | `frontend/tests/controls.test.ts`（13 项）+ E2E |
+| 鼠标锁定 + 灵敏度 + 滚轮/数字键切栏 | ✅ | 同上 |
+| 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E |
+| 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
+| F3 调试面板 | ✅ | E2E |
+| Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；**未接入按键**（见 3 节） |
+| HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css` |
+| 其他玩家实体 + 名牌 | ✅ | 离线机器人；live 模式解析 `player_info`/`named_entity_spawn` |
+| 天空 / 雾 / 水下效果 | ✅ | 渐变天空球、`Fog` 视距联动、水下雾 2~24 |
+
+### 2.3 安全
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 仓库零密钥 | ✅ | `git log -p` 与工作区扫描无 token/私钥；`.env` 在 `.gitignore` |
+| 凭据仅来自环境变量 / GitHub Secrets | ✅ | `config.ts` 只读 `process.env`；工作流读 `secrets.*` |
+| 防火墙仅 22/80/443 | ⏳ | 文档与脚本就绪，**待 VPS 实际配置** |
+| 网关内部端口仅绑 localhost | ✅ | `docker-compose.yml`：`127.0.0.1:3001:3001` |
+| CORS 白名单非 `*` | ✅ | `nginx/mc.conf` 的 `map` + 网关 Origin 校验 |
+| Paper 插件 Origin 校验 / 会话上限 / 限速 | ✅ | `RelayServer.java` / `RelaySession.java`（编译通过，运行时待验） |
+
+---
+
+## 3. 明确未实现项（不遮掩）
+
+| 项 | 状态 | 原因 / 后续 |
+|---|---|---|
+| 正版 Microsoft 登录 | ❌ | 高难度可选项，需在网关侧实现 device-code 流程与 token 管理；本轮未做。离线模式已满足必须项 |
+| 自动断线重连（指数退避） | ❌ | 当前只有手动「重新连接」。后续在 `client.ts` 加重连状态机 |
+| Tab 键绑定玩家列表 | ❌ | `hud.togglePlayerList()` 已实现但未接键（避免与浏览器 Tab 焦点冲突，需 `preventDefault`） |
+| 平滑光照 / 阴影 / AO | ❌ | 当前为 6 面固定 shade（原版「简单光照」）。见 `docs/REPLICATION.md` |
+| 日月 / 昼夜循环 / 云 | ❌ | 天空为静态渐变球 |
+| 第一人称手臂 / 挥动动画 / 破坏裂纹 / 粒子 | ❌ | 未实现；`held` 仅显示快捷栏物品图标 |
+| 音效 | ❌ | 仓库零二进制资源约束下未引入音频 |
+| 内置 Minecraft 像素字体 | ❌ | 使用本地字体 fallback（`--font-pixel`），非官方字体文件 |
+| 真实服务器多人同步验收 | ⏳ | 需 VPS + 测试账号 |
+| VPS 上 32 并发压测 | ⏳ | 需 VPS |
+
+---
+
+## 4. 已执行的验证命令与结果
+
+```text
+# 前端单测（4 个文件 / 35 项）
+npx vitest run          → Test Files 4 passed (4) / Tests 35 passed (35)
+
+# 前端类型检查
+npx tsc --noEmit        → exit 0
+
+# 网关单测 + 集成（5 个文件 / 63 项）
+npm test (gateway)      → Test Files 5 passed (5) / Tests 63 passed (63)
+
+# 端到端（Playwright + Chromium）
+npm run e2e             → 17/17 PASS（含移动/挖掘/放置/聊天/F3/零异常）
+
+# 性能基准
+npm run bench           → 1080p 首屏 307ms / 59.2 FPS / 57MB 堆；网关 RSS 95.4MB
+
+# Paper 插件构建
+mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
+                        → BUILD SUCCESS，McWebRelay-0.1.0.jar (236,973 B)
+```
+
+原始输出：`.cache/fe-test.log`、`.cache/gw-test.log`、`.cache/e2e/`、`.cache/bench/bench.json`。
+
+---
+
+## 5. 待用户提供后可立即闭环的项
+
+| 需要的东西 | 解锁的验收项 |
+|---|---|
+| VPS（IP + SSH 凭据） | 标准 1 的真实连接、标准 3 的 VPS 资源、标准 5 的 WSS、防火墙验收、32 并发压测 |
+| 域名 + DNS 控制权 | 标准 5 的 `mc.<domain>` / `api.<domain>`、Pages 自定义域、certbot 证书 |
+| 测试服务器 AuthMe 账号（或允许 `/register`） | 真实服务器登录 → 移动 → 挖方块 → 聊天全链路 |
+| 一台真实 Paper 服务端（可为本地） | 标准 7 的插件运行时验收（含控制台体验链接） |
