@@ -263,6 +263,7 @@ function setupControls(): Controls {
     onTargetChange: (hit: RayHit | null) => {
       renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
     },
+    canLock: () => worldReady && !hud.isChatOpen,
   })
   controls = c
   return c
@@ -413,6 +414,25 @@ function update(dt: number): void {
 }
 
 let lastRequestAt = 0
+
+// 调试/自动化测试句柄：只暴露只读引用，便于 E2E 断言姿态、统计与协议往返。
+// 不含任何凭据，也不改变游戏逻辑。
+;(window as unknown as Record<string, unknown>).__MCWEB__ = {
+  get controls() { return controls },
+  get client() { return client },
+  get hud() { return hud },
+  get renderer() { return renderer },
+  get worldReady() { return worldReady },
+  get mode() { return mode },
+  get chunkCount() { return voxels.size },
+  /** 只读方块查询，供 E2E 断言放置/破坏是否生效 */
+  getBlock: (x: number, y: number, z: number) => getBlock(x, y, z),
+  /** 供 E2E 在无指针锁定的无头环境里复现“瞄准→破坏/放置”流程 */
+  breakBlock: () => controls?.breakBlock(),
+  placeBlock: () => controls?.placeBlock(),
+  get locked() { return controls?.isLocked ?? false },
+  get target() { return controls?.target ?? null },
+}
 
 renderer.setFogDistance(renderRadius)
 renderer.start(update)

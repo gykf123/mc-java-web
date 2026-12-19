@@ -37,6 +37,8 @@ export interface ControlsOptions {
   onLockChange: (locked: boolean) => void
   onTargetChange: (hit: RayHit | null) => void
   onSprintChange?: (sprinting: boolean) => void
+  /** 是否允许此刻锁定指针（例如聊天输入框打开时禁止） */
+  canLock?: () => boolean
 }
 
 const PLAYER_HALF_WIDTH = 0.3
@@ -102,10 +104,17 @@ export class Controls {
     }) as EventListener)
 
     this.on(canvas, 'mousedown', ((ev: MouseEvent) => {
-      if (!this.locked) return
+      // 未锁定指针时，第一次左键点击视为「进入游戏」，与原版一致
+      if (!this.locked) {
+        if (ev.button === 0 && (this.opts.canLock?.() ?? true)) {
+          ev.preventDefault()
+          this.lock()
+        }
+        return
+      }
       ev.preventDefault()
-      if (ev.button === 0) this.tryBreak()
-      else if (ev.button === 2) this.tryPlace()
+      if (ev.button === 0) this.breakBlock()
+      else if (ev.button === 2) this.placeBlock()
     }) as EventListener)
 
     this.on(canvas, 'contextmenu', ((ev: Event) => ev.preventDefault()) as EventListener)
@@ -318,7 +327,8 @@ export class Controls {
     }
   }
 
-  private tryBreak(): void {
+  /** 破坏准星所指方块（左键与自动化测试共用同一路径） */
+  breakBlock(): void {
     const now = performance.now()
     if (now - this.lastBreakAt < BREAK_COOLDOWN_MS) return
     const hit = this.raycast()
@@ -327,7 +337,8 @@ export class Controls {
     this.opts.onBreak(hit.x, hit.y, hit.z)
   }
 
-  private tryPlace(): void {
+  /** 在准星命中面的外侧放置方块（右键与自动化测试共用同一路径） */
+  placeBlock(): void {
     const now = performance.now()
     if (now - this.lastPlaceAt < PLACE_COOLDOWN_MS) return
     const hit = this.raycast()
