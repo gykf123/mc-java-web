@@ -19,7 +19,7 @@
 |---|---|---|
 | 前端（GitHub Pages） | `https://mc.example.com`（自定义域待绑定；当前可用 `https://gykf123.github.io/mc-java-web/`） | 🟡 Pages 流水线已发布，自定义域 ⏳ 待域名 |
 | 网关（VPS WSS） | `wss://api.example.com`（A 记录待接入） | ⏳ 待 VPS |
-| Paper 插件中继 | 由插件在服务器控制台打印体验链接 | 🟡 jar 已构建，运行时验收 ⏳ 待 Paper 环境 |
+| Paper 插件中继 | 由插件在服务器控制台打印体验链接 | ✅ 已在真实 Paper 1.20.4 验证：WS 集成 12/12、前端端到端 PASS（本地临时实例，验收后已停止） |
 | 本地离线演示 | `http://localhost:5173` | ✅ 可运行，页面显著标注「非真实服务器连接」 |
 
 > **诚实说明**：VPS、域名 DNS、Pages 自定义域、目标服务器登录账号均**待用户提供**。
@@ -74,8 +74,8 @@
 - [x] **M4** 增量迭代：移动 / 地形 / 挖掘放置 / 聊天 / 多人实体 / HUD / 性能 / 手动重连
 - [x] **M5** 测试与文档：单测 98 项、E2E 17 项、基准、验收清单、复刻清单
 - [x] **M6** Paper 插件形态中继（源码 + 可构建 jar + 控制台体验链接）
-- [ ] **M7** 真实服务器验收（VPS + 域名 + 账号）⏳ 待用户提供
-- [ ] **M8** 真实 Paper 服务端运行时验收 ⏳ 待环境
+- [x] **M7** Paper 插件真实服务端运行时验收：本地 Paper 1.20.4 (build 499) 加载 jar，控制台打印体验链接；WS 集成 12/12、前端直连端到端 PASS
+- [ ] **M8** 真实 VPS 网关 + 域名验收 ⏳ 待用户提供（VPS 凭据、域名、DNS、AuthMe 账号）
 
 ---
 
@@ -193,9 +193,10 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 | 前端单测 | 35/35 通过（4 文件） |
 | 前端类型检查 | exit 0 |
 | 网关单测 + 集成 | 63/63 通过（5 文件） |
-| E2E | 17/17 通过（首屏 1249ms / 49 区块 / W 前进 2.78 格 / 挖掘放置 / 聊天回环 / 零异常） |
-| 性能基准 | 1080p 首屏 307ms、59.2 FPS、59 draw calls、JS 堆峰值 57MB、网关 RSS 95.4MB |
+| E2E | 17/17 通过（首屏 409ms / 49 区块 / W 前进 2.79 格 / 挖掘放置 / 聊天回环 / 零异常） |
+| 性能基准 | 1080p 首屏 232ms、60.0 FPS、59 draw calls、JS 堆峰值 60MB、网关 RSS 100.9MB（SwiftShader 软光栅，下限参考） |
 | Paper 插件构建 | BUILD SUCCESS，`McWebRelay-0.1.0.jar` (237 KB) |
+| Paper 插件真实服务端运行 | ✅ Paper 1.20.4 (build 499) 加载 jar，控制台打印体验链接；`test-paper-relay.mjs` 12/12 PASS；`paper-frontend.mjs`（进入→移动→挖掘→放置→聊天）PASS |
 
 > 基准环境**无 GPU**，走 SwiftShader 软件光栅，FPS 只能作下限参考。详见 [`docs/BENCHMARK.md`](docs/BENCHMARK.md)。
 

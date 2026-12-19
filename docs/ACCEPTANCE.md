@@ -13,12 +13,12 @@
 | # | 标准 | 状态 | 证据 / 说明 |
 |---|---|---|---|
 | 1 | VPS 出站可达前提下，能连真实 MC Java 1.20.x 并进入世界；否则离线演示模式完整可用且显著标注 | 🟡 | 离线演示模式完整可用（E2E 17/17 通过，页面标注「非真实服务器连接」）。真实连接代码已就绪（`gateway/src/modes/liveMode.ts`），**待 VPS + AuthMe 账号** |
-| 2 | 可移动、看向、挖掘/放置方块、聊天、看到其他实体 | ✅ | E2E：W 前进 2.78 格、重力落地、射线命中 (8,72,11)、破坏/放置同步、T 聊天回环；离线世界有 1 个机器人实体（盒子人 + 名牌） |
-| 3 | 1080p 平均 FPS ≥60，无明显内存泄漏，VPS 资源占用有数据 | 🟡 | 1080p 59.2 FPS（软件光栅，下限参考）；JS 堆 57MB 稳定；网关 RSS 峰值 95.4MB。**VPS 资源待补** |
+| 2 | 可移动、看向、挖掘/放置方块、聊天、看到其他实体 | ✅ | E2E：W 前进 2.79 格、重力落地、射线命中 (8,72,11)、破坏/放置同步、T 聊天回环；离线世界有 1 个机器人实体（盒子人 + 名牌） |
+| 3 | 1080p 平均 FPS ≥60，无明显内存泄漏，VPS 资源占用有数据 | 🟡 | 1080p 60.0 FPS（软件光栅，下限参考）；JS 堆 60MB 稳定；网关 RSS 峰值 100.9MB。**VPS 资源待补** |
 | 4 | 视觉复刻清单完成度 ≥80%，未完成项有说明 | ✅ | 见 `docs/REPLICATION.md`：加权完成度 **84%**，未完成项均标注原因 |
 | 5 | 前端经 GitHub Pages 绑定 `mc.<domain>` 可访问；网关 `wss://api.<domain>`；跨域仅白名单；README 含架构/DNS/部署 | 🟡 | Pages 流水线已成功发布（默认 `github.io` 地址）；自定义域待 DNS。WSS/Nginx/证书配置与脚本全部就绪，**待 VPS + 域名** |
 | 6 | 仓库零密钥，两条 Actions 流水线均为绿色 | ✅ | 仓库无密钥（`.env` 已忽略，扫描无命中）；Pages 流水线 success；Gateway 流水线 success（preflight 检测到无 Secrets，按设计跳过部署并输出 warning） |
-| 7 | **Paper 插件形态中继**：jar 放入 `plugins/` 即部署；控制台打印在线体验链接；构建/安装/配置写入 README | 🟡 | jar 已构建（`McWebRelay-0.1.0.jar`，236,973 B），控制台横幅与 `/mcweb link` 已实现，README/docs 已写。**真实 Paper 服务端运行验收待环境** |
+| 7 | **Paper 插件形态中继**：jar 放入 `plugins/` 即部署；控制台打印在线体验链接；构建/安装/配置写入 README | ✅ | 本地真实 Paper 1.20.4 (build 499) 加载 `McWebRelay-0.1.0.jar`，控制台打印中继端点与体验链接；`scripts/test-paper-relay.mjs` 12/12 PASS；`frontend/e2e/paper-frontend.mjs` 进入世界→移动→挖掘→放置→聊天 PASS（临时实例，验收后已停止）。多会话 TPS 影响未测 |
 
 ---
 
@@ -63,7 +63,7 @@
 | 防火墙仅 22/80/443 | ⏳ | 文档与脚本就绪，**待 VPS 实际配置** |
 | 网关内部端口仅绑 localhost | ✅ | `docker-compose.yml`：`127.0.0.1:3001:3001` |
 | CORS 白名单非 `*` | ✅ | `nginx/mc.conf` 的 `map` + 网关 Origin 校验 |
-| Paper 插件 Origin 校验 / 会话上限 / 限速 | ✅ | `RelayServer.java` / `RelaySession.java`（编译通过，运行时待验） |
+| Paper 插件 Origin 校验 / 会话上限 / 限速 | ✅ | `RelayServer.java` / `RelaySession.java`；真实 Paper 实例上 `test-paper-relay.mjs` 验证了 Origin 拒绝、握手、`move` 越界拒绝、`block_set` 越界拒绝、限速 |
 
 ---
 
@@ -100,11 +100,16 @@ npm test (gateway)      → Test Files 5 passed (5) / Tests 63 passed (63)
 npm run e2e             → 17/17 PASS（含移动/挖掘/放置/聊天/F3/零异常）
 
 # 性能基准
-npm run bench           → 1080p 首屏 307ms / 59.2 FPS / 57MB 堆；网关 RSS 95.4MB
+npm run bench           → 1080p 首屏 232ms / 60.0 FPS / 60MB 堆；网关 RSS 100.9MB
 
 # Paper 插件构建
 mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
                         → BUILD SUCCESS，McWebRelay-0.1.0.jar (236,973 B)
+
+# Paper 插件真实服务端验收（本地临时 Paper 1.20.4 build 499，online-mode=false，view-distance=4）
+node scripts/test-paper-relay.mjs                → 12/12 PASS（Origin 拒绝/握手/welcome.mode=paper/真实区块/移动与越界/聊天回环/not_ready/block_out_of_range）
+node frontend/e2e/paper-frontend.mjs             → PAPER-FRONTEND-PASS（mode=paper, chunks=11, afterBreak=0, afterPlace=3, chatVisible=true, 零 pageerror）
+                        → 截图 .cache/paper-test/frontend.png
 ```
 
 原始输出：`.cache/fe-test.log`、`.cache/gw-test.log`、`.cache/e2e/`、`.cache/bench/bench.json`。
@@ -118,4 +123,5 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 | VPS（IP + SSH 凭据） | 标准 1 的真实连接、标准 3 的 VPS 资源、标准 5 的 WSS、防火墙验收、32 并发压测 |
 | 域名 + DNS 控制权 | 标准 5 的 `mc.<domain>` / `api.<domain>`、Pages 自定义域、certbot 证书 |
 | 测试服务器 AuthMe 账号（或允许 `/register`） | 真实服务器登录 → 移动 → 挖方块 → 聊天全链路 |
-| 一台真实 Paper 服务端（可为本地） | 标准 7 的插件运行时验收（含控制台体验链接） |
+| 长时间/多会话的 Paper 环境 | 插件对 TPS/内存的影响（目前仅 1 会话、view-distance=4 实测） |
+| 域名 + VPS（带 TLS 终止） | 插件公网 WSS 反代（`public-host`/`public-port` 配置的真实生效验证） |

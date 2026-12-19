@@ -145,8 +145,9 @@ map $http_origin $allowed_origin {
 - ✅ 前端渲染骨架（Three.js、Worker 网格化、控制、HUD）。
 - ✅ Nginx / Docker compose / 两条 Actions / VPS 运维脚本。
 - ✅ Paper 插件形态中继（源码 + 可构建 jar，见第 9 节）。
-- ⏳ 待用户提供：VPS 凭据、域名、DNS 接入、目标 MC 服务器 → 真实连接分支暂停。
-- ⏳ 待用户提供：真实 Paper 服务端环境 → 插件在真实服务端的运行时验收暂停（离线编译已通过）。
+- ✅ Paper 插件**真实服务端运行时验收**：本地 Paper 1.20.4 (build 499) 加载 `McWebRelay-0.1.0.jar`，控制台打印中继端点与体验链接；WS 集成测试 12/12 PASS，前端（Vite dev）经 `?gateway=ws://127.0.0.1:8081` 直连插件完成 进入世界 → 移动 → 挖掘 → 放置 → 聊天（`PAPER-FRONTEND-PASS`，截图 `.cache/paper-test/frontend.png`）。
+- ⏳ 待用户提供：VPS 凭据、域名、DNS 接入、目标 MC 服务器 → 真实 VPS 网关连接分支暂停。
+- ⏳ 待观测：插件对真实 Paper 服务端 TPS 的影响（仅本地 1 会话、view-distance=4 下验证，未做多会话压测）。
 
 ---
 
@@ -228,5 +229,10 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 
 - **仅 Paper / Purpur / 兼容 Bukkit 插件的服务端**可用。Vanilla、Fabric、Forge、Velocity/BungeeCord 代理无插件体系，需使用方案 A 的 Node 网关。
 - 需要服务端能接受额外监听端口（`port`）；若托管商只给单端口，需要把中继端口反向代理到同一 443 的不同路径（当前 Nginx 配置按独立端口/域名，需按部署环境调整）。
-- 运行时验证依赖真实 Paper 服务端，当前环境没有，已通过离线 Maven 编译与 shade 打包；运行验收标注 ⏳。
+- 运行时验证已在本地真实 Paper 1.20.4 (build 499) 完成（离线模式 `online-mode=false`、`port=25599`、`view-distance=4`、`plugins/McWebRelay-0.1.0.jar`）：
+  - 控制台启动日志打印中继 WebSocket 端点与醒目的「在线体验链接」；
+  - `scripts/test-paper-relay.mjs` 连 `ws://127.0.0.1:8081`：Origin 拒绝、握手、`welcome.mode=paper`、真实区块流（11 块）、`move` 广播与越界拒绝、聊天经 Paper 广播回环、未 `hello` 返回 `not_ready`、`block_set` 越界返回 `block_out_of_range` —— **12/12 PASS**；
+  - `frontend/e2e/paper-frontend.mjs`（Chromium + SwiftShader，`?gateway=ws://127.0.0.1:8081`）：`mode=paper`、≥11 区块、挖掘后目标方块 `afterBreak=0`、放置后 `afterPlace=3`、聊天可见、零 pageerror —— **PAPER-FRONTEND-PASS**。
+- 未验证项：多会话并发下插件对服务端 TPS 的影响、真实公网 TLS 反代（需域名/VPS）。
+- 测试资源说明：本地 Paper 服务端为临时验证实例（`online-mode=false`，`view-distance=4`），验收后已停止；未对真实玩家服务器做破坏性测试。
 
