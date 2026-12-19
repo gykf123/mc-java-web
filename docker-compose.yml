@@ -1,6 +1,5 @@
-version: "3.9"
-
-# 无密钥：所有敏感值从 .env / CI Secrets 注入
+# 无密钥：所有敏感值从 .env / CI Secrets 注入（见 .env.example）。
+# 生产部署：VPS 上 docker compose up -d --build；内部端口只绑 localhost，由 Nginx 反代。
 services:
   gateway:
     build: ./gateway
@@ -9,16 +8,23 @@ services:
     environment:
       - NODE_ENV=production
       - GATEWAY_PORT=3001
+      - GATEWAY_HOST=0.0.0.0
       - MODE=${MODE:-offline}
       - MC_HOST=${MC_HOST:-}
       - MC_PORT=${MC_PORT:-25565}
+      - MC_VERSION=${MC_VERSION:-1.20.4}
+      # 跨域白名单（逗号分隔），仅允许前端来源；Nginx 与网关双重校验
       - ALLOWED_ORIGIN=${ALLOWED_ORIGIN:-https://mc.example.com}
+      - MAX_SESSIONS=${MAX_SESSIONS:-32}
+      - RATE_LIMIT_PER_SECOND=${RATE_LIMIT_PER_SECOND:-120}
+      - RENDER_RADIUS=${RENDER_RADIUS:-3}
+      - WORLD_SEED=${WORLD_SEED:-20261218}
     ports:
+      # 内部端口只绑 localhost，不对公网暴露
       - "127.0.0.1:3001:3001"
-    # 内部端口只绑 localhost，不对公网暴露；由 Nginx 反代
 
   nginx:
-    image: nginx:alpine
+    image: nginx:1.27-alpine
     container_name: mc-nginx
     restart: unless-stopped
     depends_on:
@@ -27,7 +33,17 @@ services:
       - "80:80"
       - "443:443"
     volumes:
+      # 由 scripts/render-nginx.sh 把 example.com 渲染为真实 DOMAIN（只改工作区，不入库）
       - ./nginx/mc.conf:/etc/nginx/conf.d/mc.conf:ro
+      # 回退方案 B 时：同机托管前端构建产物（主方案 A 下为空目录也不影响）
       - ./frontend/dist:/usr/share/nginx/html:ro
       - ./certbot/conf:/etc/letsencrypt:ro
       - ./certbot/www:/var/www/certbot:ro
+
+  # 仅用于签发/续期证书：docker compose run --rm --entrypoint certbot certbot ...
+  certbot:
+    image: certbot/certbot:latest
+    profiles: ["certs"]
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot

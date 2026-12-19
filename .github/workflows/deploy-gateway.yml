@@ -1,0 +1,81 @@
+name: Deploy Gateway to VPS
+
+# 后端流水线：SSH 到 VPS 执行 git pull && docker compose up -d --build。
+# 所需 Secrets（缺任意一个则整条流水线跳过并给出提示，不会失败伪装成功）：
+#   VPS_HOST / VPS_USER / VPS_PORT / VPS_SSH_KEY / DOMAIN
+# 证书：首次部署前在 VPS 上执行 scripts/init-letsencrypt.sh（certbot），之后自动续期由 cron 负责。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'gateway/**'
+      - 'nginx/**'
+      - 'scripts/**'
+      - 'docker-compose.yml'
+      - '.github/workflows/deploy-gateway.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gateway-deploy
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Check secrets
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        run: |
+          if [ -n "${{ secrets.VPS_HOST }}" ] && [ -n "${{ secrets.VPS_SSH_KEY }}" ] && [ -n "${{ secrets.DOMAIN }}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::VPS Secrets 已配置，开始部署"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::VPS_HOST / VPS_SSH_KEY / DOMAIN 未配置，跳过部署（待用户提供 VPS 与域名）。这不是失败，也没有伪装成功。"
+          fi
+
+  deploy:
+    name: SSH deploy
+    needs: preflight
+    if: needs.preflight.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${{ secrets.VPS_PORT || '22' }}" -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Pull & rebuild on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          DOMAIN: ${{ secrets.DOMAIN }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" "${VPS_USER:-root}@${VPS_HOST}" "DOMAIN='${DOMAIN}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/mc-java-web
+          git fetch --all --prune
+          git reset --hard origin/main
+          # 域名渲染：把仓库内 example.com 占位替换为真实 DOMAIN（只改工作区，不入库）
+          bash scripts/render-nginx.sh "$DOMAIN"
+          docker compose pull --quiet || true
+          docker compose up -d --build
+          docker compose ps
+          # 健康检查：网关只绑 127.0.0.1:3001
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3001/healthz >/dev/null; then echo "gateway healthy"; exit 0; fi
+            sleep 2
+          done
+          echo "gateway health check failed" >&2
+          docker compose logs --tail=80 gateway >&2
+          exit 1
+          REMOTE
