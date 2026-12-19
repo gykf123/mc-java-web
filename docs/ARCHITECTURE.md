@@ -15,13 +15,14 @@
 - 必须有一个能发起 TCP 的后端网关，完成登录握手、加密、压缩、编解码，再把协议事件转成 WebSocket 消息推给前端；
 - 前端只负责渲染与输入，是「瘦客户端」。
 
-### 1.2 三种备选方案对比
+### 1.2 四种备选方案对比
 
 | 方案 | 前端 | 后端 | 优点 | 缺点 | 结论 |
 |---|---|---|---|---|---|
 | **A. Pages 前端 + VPS Node 网关**（主方案） | GitHub Pages 静态站 | VPS 上 Node + `minecraft-protocol` | 前端全球 CDN、免运维；网关只做协议桥接，职责单一 | 需要 VPS、域名、DNS、TLS | ✅ 采用 |
 | **B. 全托管 VPS**（回退） | Nginx 同机托管静态站 | 同机 Node 网关 | 不依赖 Pages 自定义域；部署简单 | 静态资源无 CDN、带宽受 VPS 限制 | ⚠️ Pages 自定义域受限时回退 |
 | **C. 离线演示模式**（无 VPS 分支） | 同 A | 网关内置世界 + 本地机器人，不连真实服务器 | 无需 VPS / 域名即可完整验收渲染与交互 | 不是真实服务器连接 | ✅ 作为默认可运行模式，显著标注 |
+| **D. Paper 插件形态中继** | 同 A（同一套前端） | 插件 jar 放进 Paper `plugins/`，与服务端同进程 | 腐竹无需 VPS/额外部署，重启即完成；内网直读区块，无出站问题 | 仅适用于 Paper/Purpur 等价服务端（含插件体系） | ✅ 已实现（见第 9 节） |
 
 **取舍**：主方案 A 保证真实连接能力；在 VPS 未就绪时，默认以 **C 离线演示模式** 运行，让前端/交互/HUD/性能可被真实验收，页面显著位置标注「非真实服务器连接」，**禁止伪装**。
 
@@ -139,6 +140,93 @@ map $http_origin $allowed_origin {
 
 ## 8. 当前进度与阻塞
 
-- ✅ M1 选型完成：主方案 A + 回退 B + 离线演示 C。
+- ✅ M1 选型完成：主方案 A + 回退 B + 离线演示 C + Paper 插件中继 D。
+- ✅ 网关核心（离线演示/真实服务器双模式、Origin 白名单、令牌桶限速、chunk_request）。
+- ✅ 前端渲染骨架（Three.js、Worker 网格化、控制、HUD）。
+- ✅ Nginx / Docker compose / 两条 Actions / VPS 运维脚本。
+- ✅ Paper 插件形态中继（源码 + 可构建 jar，见第 9 节）。
 - ⏳ 待用户提供：VPS 凭据、域名、DNS 接入、目标 MC 服务器 → 真实连接分支暂停。
-- ✅ 可并行推进：前端渲染、交互、HUD、网关协议层、离线演示模式、测试、两条 Actions。
+- ⏳ 待用户提供：真实 Paper 服务端环境 → 插件在真实服务端的运行时验收暂停（离线编译已通过）。
+
+---
+
+## 9. Paper 插件形态中继（方案 D）
+
+### 9.1 形态与部署
+
+插件 `McWebRelay` 用 Java 17 编写，运行在 Paper 服务端进程内，与服务端同生命周期：
+
+```
+浏览器 https://mc.example.com
+  │  wss://<服务器域名或 IP>:<relay-port>  (前面可由 Nginx 终止 TLS)
+  ▼
+Paper 进程
+  ├─ McWebRelayPlugin (onEnable)
+  │    ├─ RelayServer  (org.java_websocket, 内嵌端口，默认 8081)
+  │    ├─ RelaySession (每浏览器一条 WS，观察者幽灵实体，不占玩家名额)
+  │    ├─ ServerBridge (监听 BlockBreak/BlockPlace/AsyncPlayerChat 并广播)
+  │    └─ ChunkCodec     (主线程读 ChunkSnapshot → 128 高窗口 RLE+base64)
+  └─ Paper 世界/实体/聊天
+```
+
+腐竹只需：
+1. 把 `McWebRelay-0.1.0.jar` 拷到 Paper 服务器的 `plugins/` 目录；
+2. 重启服务器（或 `/reload confirm`，不推荐重载）；
+3. 控制台会打印醒目的横幅与可点击的「在线体验链接」（含前端 URL + 中继 WS 地址）；
+4. 玩家打开该链接、输入昵称即可加入。
+
+无需 VPS 网关、无需修改服务端配置文件、无需在服务器上装 Node。
+
+### 9.2 构建
+
+```bash
+# 需要一个 JDK 17+ 与 Maven 3.9+
+mvn -f paper-plugin/pom.xml package
+# 产物：paper-plugin/target/McWebRelay-0.1.0.jar
+# 若默认中央仓库访问慢，可用仓库内 settings（本地仓库固定到项目 .cache/m2）：
+mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
+```
+
+- `paper-api` 与 `gson` 为 `provided`（由 Paper 服务端提供）；
+- `Java-WebSocket` 被 shade 进 jar（Paper 插件类加载器看不到第三方库）；
+- `pom.xml` 的仓库为 `https://repo.papermc.io/repository/maven-public/`（聚合仓库，含 snapshots）。
+
+### 9.3 配置（`plugins/McWebRelay/config.yml`，首次启动生成）
+
+| 键 | 默认（`config.yml` 出厂值） | 说明 |
+|---|---|---|
+| `enabled` | `true` | 是否启用中继 |
+| `bind-address` | `0.0.0.0` | 监听网卡；前面挂 Nginx 时建议改 `127.0.0.1` |
+| `port` | `8081` | 插件监听的 WS 端口（仅需对内网/反代开放） |
+| `public-host` | `mc.example.com` | 印在体验链接里的对外主机名（Nginx 反代入口） |
+| `public-port` | `8081` | 印在体验链接里的对外端口（经 Nginx + TLS 时改 `443`） |
+| `public-frontend-url` | 空（回退 `https://mc.example.com`） | 体验链接的前端地址，部署自己的前端后必改 |
+| `allowed-origins` | `http://localhost:5173`、`http://127.0.0.1:5173` | 前端 Origin 精确白名单，**禁止通配**；留空回退到这两条本地来源 |
+| `max-sessions` | `8` | 最大并发浏览器会话 |
+| `rate-limit-per-second` | `60` | 单会话令牌桶速率 |
+| `render-radius` | `3` | 区块推送基准视距（1–8） |
+| `base-y` | `0` | 区块窗口基座；与前端 128 高/0 起点对齐，**保持 0** |
+| `chunk-interval-ticks` | `4` | 每多少 tick 给每会话发一块（主线程编码，避免卡 TPS） |
+| `notice` | 观察者模式说明文本 | 展示在 HUD 公告条 |
+
+### 9.4 与 Node 网关协议的兼容性
+
+插件复用同一套应用层 JSON 协议（`hello/move/chat/block_set/viewport/chunk_request/ping` 与 `welcome/chunk/players/player_move/player_leave/chat/block_set/teleport/health/gamemode/error/pong`），前端无需区分后端形态，只看 `welcome.mode === 'paper'`。
+
+两处差异（诚实说明）：
+- `welcome` 额外带 `baseY`/`fullHeight`；`baseY` 默认 0，使前端坐标 == 世界坐标；世界 y<0 的深层不发送。
+- 真实玩家身份使用 `OfflinePlayer` 查在线列表；浏览器用户是观察者幽灵实体，不进入 Bukkit 玩家列表、不受反作弊/饥饿影响。
+
+### 9.5 安全约束
+
+- WS 升级阶段校验 `Origin`，不匹配直接关闭（1008）；空 Origin 也拒绝。
+- 超过 `max-sessions` 拒绝（1013）；单帧 ≤ 8192 字节；令牌桶限速。
+- 仅有 `/mcweb <link|status|reload>` 一个运维命令，权限 `mcwebrelay.admin` 默认 OP。
+- 默认只监听所有网卡；生产建议把 `port` 绑到内网或仅用防火墙放行反代入口。
+
+### 9.6 限制与诚实说明
+
+- **仅 Paper / Purpur / 兼容 Bukkit 插件的服务端**可用。Vanilla、Fabric、Forge、Velocity/BungeeCord 代理无插件体系，需使用方案 A 的 Node 网关。
+- 需要服务端能接受额外监听端口（`port`）；若托管商只给单端口，需要把中继端口反向代理到同一 443 的不同路径（当前 Nginx 配置按独立端口/域名，需按部署环境调整）。
+- 运行时验证依赖真实 Paper 服务端，当前环境没有，已通过离线 Maven 编译与 shade 打包；运行验收标注 ⏳。
+
