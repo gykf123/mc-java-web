@@ -11,5 +11,6 @@
 
 ## 当前活跃任务
 
-- 产品化整改：去掉仓库里残留的个人定制（`io.github.gykf123` 包名/groupId、README 的 `gykf123.github.io` 等），补齐 CONTRIBUTING/FAQ/配置参考表/免责声明，README Quick Start 改写成面向陌生人的四条路径。
-- 真实链路验证：用临时邮箱 + 免费 VPS 起网关，连 `jint.mcsh.gg`（`play.jint.cc.cd`）:25565（1.21.4 / protocol 769，空闲休眠，进服先 `/register` 再 `/login`）。**目前尚未跑通**，探针在 TCP 连接后 6 秒 `END chunks=0`，下一步用 `hideErrors:false` 抓真实断开原因。
+- mc-java-web 项目（仓库 `gykf123/mc-java-web`，本地 `/root/.nanobot/workspace/proj/mc-java-web`）：细节全部在 [`wiki/mc-java-web.md`](wiki/mc-java-web.md)，改动前先读。主线：产品化整改（去个人定制、CONTRIBUTING/FAQ/配置表/免责声明）、线上演示页可玩与开始页视觉重做、Paper 插件按「纯协议中继」重写、安全整改（默认只读、去除外挂式表述）。
+- 线上 Pages → WSS → live 网关 → 真实测试服 `jint.mcsh.gg` 的链路已跑通（后端暂为 serveo 临时隧道）；未提交的区块窗口修复与下一步见 `wiki/mc-java-web.md` 的「落地（穿地）bug 与未提交改动」「其它待办」。
+- 正式 VPS 部署仍未完成：免费托管尚未注册（临时邮箱 mail.tm 可用），VPS 凭据 / 域名 DNS / Pages 自定义域待用户提供。

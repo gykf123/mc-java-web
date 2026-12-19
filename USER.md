@@ -19,6 +19,7 @@ Information about the user to help personalize interactions.
 
 - 做项目要按「通用开源产品」标准交付（陌生人 clone 即可用、零个人定制），反感把成果写成只服务自己账号/域名的私有脚本。
 - 重视诚实汇报：未验证的不许声称通过，缺外部条件要写明「待提供」并给出替代路径。
+- 工作方式（2026-12-19 明示）：任务拆成小增量，每完成一件立即 commit + push 再做下一件；单个 turn 不开多条线；优先落地可验收的最小闭环（空转零 commit 会被批评）。
 
 ### Communication Style
 
