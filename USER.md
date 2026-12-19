@@ -17,6 +17,9 @@ Information about the user to help personalize interactions.
 
 ## Preferences
 
+- 做项目要按「通用开源产品」标准交付（陌生人 clone 即可用、零个人定制），反感把成果写成只服务自己账号/域名的私有脚本。
+- 重视诚实汇报：未验证的不许声称通过，缺外部条件要写明「待提供」并给出替代路径。
+
 ### Communication Style
 
 - [ ] Casual
