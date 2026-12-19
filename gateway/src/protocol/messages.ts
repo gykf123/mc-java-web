@@ -54,7 +54,9 @@ export function parseClientMessage(raw: unknown): ParsedMessage {
     }
     case 'block_set': {
       if (!int(m.x) || !int(m.y) || !int(m.z) || !int(m.id)) return { ok: false, error: 'bad_block_set' }
-      if (Math.abs(m.x) > 32000 || Math.abs(m.z) > 32000 || m.y < 0 || m.y > 255) return { ok: false, error: 'block_out_of_range' }
+      // y 范围：1.18+ 主世界 [-64, 320)；离线演示世界是 [0, 128)，由各模式自行再校验
+      // 这里放宽到真实服务器范围，否则 live 模式的负 Y 方块无法挖掘/放置
+      if (Math.abs(m.x) > 30000000 || Math.abs(m.z) > 30000000 || m.y < -64 || m.y > 320) return { ok: false, error: 'block_out_of_range' }
       if (m.id < 0 || m.id > 255) return { ok: false, error: 'bad_block_id' }
       return { ok: true, msg: { type: 'block_set', x: m.x, y: m.y, z: m.z, id: m.id } }
     }

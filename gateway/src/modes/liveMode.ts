@@ -13,6 +13,8 @@ const require = createRequire(import.meta.url)
 // minecraft-protocol 为 CJS 包，用 require 拿到工厂函数，避免 ESM 默认导入差异
 const mcProtocol = require('minecraft-protocol') as typeof import('minecraft-protocol')
 const prismarineChunk = require('prismarine-chunk') as (v: string) => new (o: { minY: number; worldHeight: number }) => ChunkLike
+const prismarineNbt = require('prismarine-nbt') as { simplify: (n: unknown) => unknown }
+const prismarineChat = require('prismarine-chat') as (v: string) => new (m: unknown) => { toString(): string }
 
 export const LIVE_NOTICE = '已连接真实 Minecraft 服务器（离线登录 offline 模式）'
 
@@ -29,7 +31,13 @@ interface LiveSession {
   draining: boolean
   lastMoveAt: number
   lastChatAt: number
+  /** 已收到 login 事件（握手完成，可向服务器发包） */
+  ready: boolean
+  /** 剩余重试次数（休眠服务器：首次连接可能被立即断开，需重试唤醒） */
+  retriesLeft: number
+  /** 会话已彻底关闭，不再重连 */
   closed: boolean
+  timer: NodeJS.Timeout | null
 }
 
 export interface LiveModeOptions {
@@ -37,6 +45,12 @@ export interface LiveModeOptions {
   port: number
   version: string
   renderRadius: number
+  /** 上游握手超时（毫秒）；休眠服务器唤醒需 ≥60000 */
+  connectTimeoutMs?: number
+  /** 握手阶段被断开/超时后的最大重试次数（不含首次） */
+  maxRetries?: number
+  /** 打开 minecraft-protocol 的原始错误输出（排障用，MC_DEBUG_UPSTREAM=1） */
+  debugUpstream?: boolean
 }
 
 /** 1.20+ 世界高度与 minY（真实服务器固定为 -64..320） */
@@ -47,10 +61,12 @@ export class LiveMode {
   private sessions = new Map<string, LiveSession>()
   private readonly opts: LiveModeOptions
   private readonly Chunk: new (o: { minY: number; worldHeight: number }) => ChunkLike
+  private readonly ChatMessage: new (m: unknown) => { toString(): string }
 
   constructor(opts: LiveModeOptions) {
     this.opts = opts
     this.Chunk = prismarineChunk(opts.version)
+    this.ChatMessage = prismarineChat(opts.version)
   }
 
   get size(): number {
@@ -69,23 +85,44 @@ export class LiveMode {
     }
     const viewRadius = Math.min(this.opts.renderRadius, Math.max(1, viewDistance ?? this.opts.renderRadius))
     const state: PlayerState = { id, name, x: 0.5, y: 64, z: 0.5, yaw: 0, pitch: 0 }
+    const s: LiveSession = {
+      id, name, sink, client: null as unknown as Client, state, viewRadius,
+      known: new Set(), queue: [], draining: false,
+      lastMoveAt: 0, lastChatAt: 0,
+      ready: false, retriesLeft: this.opts.maxRetries ?? 2, closed: false, timer: null,
+    }
+    this.sessions.set(id, s)
+    this.connect(s)
+  }
+
+  /** 建立（或重建）到上游 MC 服务器的 TCP 会话 */
+  private connect(s: LiveSession): void {
+    const timeoutMs = this.opts.connectTimeoutMs ?? 60000
     const client = mcProtocol.createClient({
       host: this.opts.host,
       port: this.opts.port,
-      username: name,
+      username: s.name,
       auth: 'offline',
       version: this.opts.version,
-      hideErrors: true,
+      hideErrors: !this.opts.debugUpstream,
       keepAlive: true,
+      // closeTimeout 控制断线后等待上游关闭的最长时间；整体握手超时由下方 timer 兜底
+      closeTimeout: timeoutMs,
+      checkTimeoutInterval: 30000,
     })
-    const s: LiveSession = {
-      id, name, sink, client, state, viewRadius,
-      known: new Set(), queue: [], draining: false,
-      lastMoveAt: 0, lastChatAt: 0, closed: false,
-    }
-    this.sessions.set(id, s)
+    s.client = client
+    let settled = false
+    // 超时守护：connectTimeout 只覆盖 TCP 建连，休眠服务器在握手阶段可能长久无响应，这里兜底
+    s.timer = setTimeout(() => {
+      if (settled || s.closed) return
+      this.failHandshake(s, client, 'connect_timeout')
+    }, timeoutMs + 5000)
 
     client.on('login', (packet: { entityId: number; worldName?: string; viewDistance?: number }) => {
+      if (s.closed || s.client !== client) return
+      settled = true
+      s.ready = true
+      if (s.timer) { clearTimeout(s.timer); s.timer = null }
       s.state.id = String(packet.entityId)
       s.sink.send({
         type: 'welcome',
@@ -103,9 +140,11 @@ export class LiveMode {
         notice: LIVE_NOTICE,
       })
       s.sink.send({ type: 'players', players: [] })
+      s.retriesLeft = 0
     })
 
     client.on('map_chunk', (packet: { x: number; z: number; chunkData: Buffer }) => {
+      if (s.client !== client) return
       this.enqueueChunk(s, packet.x, packet.z, packet.chunkData)
     })
 
@@ -152,12 +191,16 @@ export class LiveMode {
       for (const eid of p.entityIds) s.sink.send({ type: 'player_leave', id: String(eid) })
     })
 
-    client.on('system_chat', (p: { content: unknown }) => {
-      s.sink.send({ type: 'chat', from: '服务器', text: flattenChat(p.content), ts: Date.now() })
+    client.on('system_chat', (p: { content: unknown; isActionBar?: boolean }) => {
+      // 1.20.3+ 的聊天内容是 anonymousNbt（{type:'compound',value:{...}}），需先 simplify 再交给 prismarine-chat
+      const text = this.toPlainText(p.content)
+      if (!text.trim()) return
+      s.sink.send({ type: 'chat', from: '服务器', text, ts: Date.now() })
     })
 
-    client.on('player_chat', (p: { plainMessage?: string; senderUuid?: string }) => {
-      s.sink.send({ type: 'chat', from: p.senderUuid?.slice(0, 8) ?? '玩家', text: p.plainMessage ?? '', ts: Date.now() })
+    client.on('player_chat', (p: { plainMessage?: string; senderUuid?: string; networkName?: unknown }) => {
+      const from = this.toPlainText(p.networkName).trim() || p.senderUuid?.slice(0, 8) || '玩家'
+      s.sink.send({ type: 'chat', from, text: p.plainMessage ?? '', ts: Date.now() })
     })
 
     client.on('update_health', (p: { health: number; food: number; foodSaturation: number }) => {
@@ -170,28 +213,75 @@ export class LiveMode {
     })
 
     client.on('kick_disconnect', (p: { reason: unknown }) => {
-      s.sink.send({ type: 'error', code: 'kicked', message: flattenChat(p.reason) })
+      if (s.client !== client || s.closed) return
+      const reason = this.toPlainText(p.reason).trim() || '（服务器未提供原因）'
+      if (!settled && s.retriesLeft > 0) {
+        // 握手阶段被踢（休眠中的服务器会直接断开并提示唤醒），走重试
+        this.failHandshake(s, client, `kicked: ${reason}`)
+        return
+      }
+      s.sink.send({ type: 'error', code: 'kicked', message: reason })
       this.close(s, 1000, 'kicked')
     })
 
-    client.on('end', () => this.close(s, 1000, 'server_closed'))
+    client.on('end', (reason?: string) => {
+      if (s.client !== client || s.closed) return
+      if (!settled) {
+        this.failHandshake(s, client, `closed_before_login(${reason ?? 'no_reason'})`)
+        return
+      }
+      this.close(s, 1000, 'server_closed')
+    })
     client.on('error', (err: Error) => {
+      if (s.client !== client || s.closed) return
+      if (!settled) {
+        this.failHandshake(s, client, err.message)
+        return
+      }
       s.sink.send({ type: 'error', code: 'upstream_error', message: err.message })
       this.close(s, 1011, 'upstream_error')
     })
   }
 
+  /** 握手未完成就断开：有重试次数则退避重连，否则报错并关闭会话 */
+  private failHandshake(s: LiveSession, client: Client, reason: string): void {
+    if (s.closed || s.client !== client) return
+    if (s.timer) { clearTimeout(s.timer); s.timer = null }
+    try { client.end('handshake_failed') } catch { /* 已断开 */ }
+    if (s.retriesLeft > 0) {
+      s.retriesLeft -= 1
+      const delay = 3000
+      s.sink.send({ type: 'error', code: 'upstream_retry', message: `上游握手未完成（${reason}），${delay / 1000}s 后重试（剩余 ${s.retriesLeft} 次）；休眠服务器首次连接可能需要唤醒` })
+      s.timer = setTimeout(() => {
+        s.timer = null
+        if (!s.closed) this.connect(s)
+      }, delay)
+      return
+    }
+    s.sink.send({ type: 'error', code: 'upstream_handshake_failed', message: `无法完成到 ${this.opts.host}:${this.opts.port} 的登录：${reason}` })
+    this.close(s, 1011, 'upstream_handshake_failed')
+  }
+
   handle(id: string, msg: ClientMessage): void {
     const s = this.sessions.get(id)
     if (!s || s.closed) return
+    // 握手未完成（登录前/重试中）不向上游写游戏包，否则会因客户端处于 login 状态而报错
+    if (!s.ready) {
+      if (msg.type !== 'ping' && msg.type !== 'viewport') {
+        s.sink.send({ type: 'error', code: 'not_ready', message: '正在连接上游服务器（休眠服务器可能需要唤醒），请稍候再操作' })
+      }
+      return
+    }
     switch (msg.type) {
       case 'move': {
         const now = Date.now()
         if (now - s.lastMoveAt < 50) return
         s.lastMoveAt = now
         Object.assign(s.state, { x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, pitch: msg.pitch })
+        // 1.19+ 的 position_look 用 flags(MovementFlags) 位掩码表示 onGround，1.21.4 无 onGround 字段
         s.client.write('position_look', {
-          x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, pitch: msg.pitch, onGround: msg.onGround === true,
+          x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, pitch: msg.pitch,
+          flags: msg.onGround === true ? 1 : 0,
         })
         break
       }
@@ -199,7 +289,19 @@ export class LiveMode {
         const now = Date.now()
         if (now - s.lastChatAt < 500) return
         s.lastChatAt = now
-        s.client.write('chat_message', { message: msg.text, timestamp: BigInt(Date.now()), salt: 0n })
+        // 以 / 开头走 chat_command（服务端命令如 /login、/register 只需 command 字段，且不受聊天签名限制）
+        if (msg.text.startsWith('/')) {
+          s.client.write('chat_command', { command: msg.text.slice(1) })
+        } else {
+          s.client.write('chat_message', {
+            message: msg.text,
+            timestamp: BigInt(Date.now()),
+            salt: 0n,
+            signature: null,
+            offset: 0,
+            acknowledged: Buffer.alloc(3),
+          })
+        }
         break
       }
       case 'block_set': {
@@ -214,6 +316,8 @@ export class LiveMode {
             direction: 1,
             cursorX: 0.5, cursorY: 0.5, cursorZ: 0.5,
             insideBlock: false,
+            // 1.21.4 新增字段；缺省会触发序列化错误
+            worldBorderHit: false,
             sequence: 0,
           })
         }
@@ -233,6 +337,27 @@ export class LiveMode {
       }
       default:
         break
+    }
+  }
+
+  /**
+   * 把聊天组件（纯字符串 / JSON 对象 / anonymousNbt）拍平成可读文本。
+   * 1.20.3+ 起系统消息与踢出原因都是 NBT，直接 flatten 会拿到空串。
+   */
+  private toPlainText(node: unknown): string {
+    if (!node) return ''
+    let json: unknown = node
+    if (typeof node === 'object' && (node as { type?: string }).type === 'compound') {
+      try {
+        json = prismarineNbt.simplify(node)
+      } catch {
+        return flattenChat(node)
+      }
+    }
+    try {
+      return new this.ChatMessage(json).toString()
+    } catch {
+      return flattenChat(json)
     }
   }
 
@@ -281,6 +406,7 @@ export class LiveMode {
   private close(s: LiveSession, code: number, reason: string): void {
     if (s.closed) return
     s.closed = true
+    if (s.timer) { clearTimeout(s.timer); s.timer = null }
     this.sessions.delete(s.id)
     try {
       s.client.end(reason)

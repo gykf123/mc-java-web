@@ -48,6 +48,8 @@ export function createGateway(env: Record<string, string | undefined> = process.
         port: config.mcPort,
         version: config.mcVersion,
         renderRadius: config.renderRadius,
+        connectTimeoutMs: config.mcConnectTimeoutMs,
+        debugUpstream: config.debugUpstream,
       })
     : new OfflineMode({ seed: config.seed, version: config.mcVersion, renderRadius: config.renderRadius })
 

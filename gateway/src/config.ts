@@ -13,6 +13,10 @@ export interface GatewayConfig {
   mcHost: string
   mcPort: number
   mcVersion: string
+  /** 连接上游 MC 服务器的超时（毫秒）。休眠/冷启动服务器需要 ≥60000 */
+  mcConnectTimeoutMs: number
+  /** 打印上游原始错误（仅排障用，默认关闭避免日志噪声） */
+  debugUpstream: boolean
   seed: number
 }
 
@@ -39,6 +43,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     mcHost: env.MC_HOST || '',
     mcPort: intEnv(env.MC_PORT, 25565, 1, 65535),
     mcVersion: env.MC_VERSION || '1.20.4',
+    // 空闲休眠的托管服务器（如 Minehut/MCServerHost 一类）需要较长的握手时间
+    mcConnectTimeoutMs: intEnv(env.MC_CONNECT_TIMEOUT_MS, 60000, 5000, 180000),
+    debugUpstream: env.MC_DEBUG_UPSTREAM === '1' || env.MC_DEBUG_UPSTREAM === 'true',
     seed: intEnv(env.WORLD_SEED, 20261218, 0, 2147483647),
   }
 }

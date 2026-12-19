@@ -45,7 +45,9 @@ describe('客户端消息解析', () => {
   it('block_set 校验整数坐标与 ID 范围', () => {
     expect(ok({ type: 'block_set', x: 1, y: 64, z: 2, id: 3 })).toMatchObject({ id: 3 })
     expect(bad({ type: 'block_set', x: 1.5, y: 64, z: 2, id: 3 })).toBe('bad_block_set')
-    expect(bad({ type: 'block_set', x: 1, y: 300, z: 2, id: 3 })).toBe('block_out_of_range')
+    // 1.18+ 世界高度 -64..319，允许范围留 1 格余量
+    expect(bad({ type: 'block_set', x: 1, y: 321, z: 2, id: 3 })).toBe('block_out_of_range')
+    expect(bad({ type: 'block_set', x: 1, y: -65, z: 2, id: 3 })).toBe('block_out_of_range')
     expect(bad({ type: 'block_set', x: 1, y: 64, z: 2, id: 999 })).toBe('bad_block_id')
   })
 
