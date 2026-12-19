@@ -1,0 +1,19 @@
+name: McWebRelay
+version: 0.1.0
+main: io.github.gykf123.mcwebrelay.McWebRelayPlugin
+api-version: '1.20'
+description: 让浏览器通过 WebSocket 加入本 Paper 服务器（观察者/建造者视角，不占用玩家名额）
+author: gykf123
+website: https://github.com/gykf123/mc-java-web
+folia-supported: false
+
+commands:
+  mcweb:
+    description: 查看/重载 McWebRelay 中继配置
+    usage: /mcweb <link|status|reload>
+    permission: mcwebrelay.admin
+
+permissions:
+  mcwebrelay.admin:
+    description: 允许使用 /mcweb
+    default: op

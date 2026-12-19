@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  可选：构建 Paper 插件时使用的 Maven settings。
+  用法：mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
+  作用：
+    1) 把本地仓库固定到项目内 .cache/m2，避免污染机器上的 ~/.m2；
+    2) 中央仓库走镜像加速，但 paper-api 所在仓库必须直连 repo.papermc.io（镜像没有该 snapshot）。
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+  <localRepository>${user.dir}/.cache/m2</localRepository>
+
+  <mirrors>
+    <mirror>
+      <id>central-mirror</id>
+      <name>Tencent Cloud Maven mirror</name>
+      <url>https://mirrors.tencent.com/nexus/repository/maven-public/</url>
+      <mirrorOf>central,!papermc</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>

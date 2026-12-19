@@ -3,7 +3,7 @@
 import { Renderer, type RemoteAvatar } from './render/renderer'
 import type { WorkerIn, WorkerOut } from './render/mesher.worker'
 import { GatewayClient, type ConnectionStatus } from './net/client'
-import type { ServerMessage, PlayerState } from './net/protocol'
+import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
 import { Controls, type RayHit } from './input/controls'
 import { Hud } from './hud/hud'
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER, HOTBAR, blockDef } from './world/blocks'
@@ -28,7 +28,9 @@ let client: GatewayClient | null = null
 let controls: Controls | null = null
 let worker: Worker | null = null
 
-let mode: 'offline' | 'live' = 'offline' // 由 welcome 决定，仅用于界面标注
+let mode: GatewayMode = 'offline' // 由 welcome 决定，仅用于界面标注
+/** Paper 插件模式的区块窗口基座（welcome.baseY）；前端把局部层当世界 y 渲染，非 0 会错位 */
+let chunkBaseY = 0
 let worldReady = false
 let renderRadius = 3
 let hotbarIndex = 0
@@ -129,6 +131,7 @@ function onServerMessage(msg: ServerMessage): void {
   switch (msg.type) {
     case 'welcome': {
       mode = msg.mode
+      chunkBaseY = msg.baseY ?? 0
       selfId = msg.player.id
       renderRadius = msg.renderRadius
       worldReady = true
@@ -144,10 +147,23 @@ function onServerMessage(msg: ServerMessage): void {
       hud.setNotice(msg.notice, msg.motd, msg.mode)
       hud.setHotbar(hotbarIndex)
       hud.setHealth(localHealth, localFood)
-      hud.setConnection(`已连接 ${msg.version}`, 'open', msg.mode === 'offline' ? '离线演示' : '真实服务器')
+      hud.setConnection(
+        `已连接 ${msg.version}`,
+        'open',
+        msg.mode === 'offline' ? '离线演示' : msg.mode === 'paper' ? 'Paper 插件中继' : '真实服务器',
+      )
       hud.hideOverlay()
       hud.setLockHint(true)
-      hud.toast(msg.mode === 'offline' ? '离线演示世界（非真实服务器连接）' : `已进入 ${msg.motd}`)
+      if (msg.mode === 'offline') {
+        hud.toast('离线演示世界（非真实服务器连接）')
+      } else if (msg.mode === 'paper') {
+        hud.toast(`已通过插件中继进入 ${msg.motd}`)
+        if (chunkBaseY !== 0) {
+          hud.toast(`插件 base-y=${chunkBaseY}，地形会错位；请在 config.yml 设 base-y: 0`)
+        }
+      } else {
+        hud.toast(`已进入 ${msg.motd}`)
+      }
       requestMissingChunks(msg.player.x, msg.player.z)
       break
     }
@@ -383,7 +399,7 @@ function update(dt: number): void {
     const yawNorm = ((p.yaw % 360) + 360) % 360
     const facing = dir[Math.round(yawNorm / 90) % 4]
     hud.setDebug([
-      `Minecraft Java Web ${mode === 'offline' ? '离线演示模式（非真实服务器连接）' : '真实服务器模式'}`,
+      `Minecraft Java Web ${mode === 'offline' ? '离线演示模式（非真实服务器连接）' : mode === 'paper' ? `Paper 插件中继（真实服务器，baseY=${chunkBaseY}）` : '真实服务器模式'}`,
       `${Math.round(s.fps)} fps / ${s.frameMs} ms  · 首帧 ${firstFrameMs ? Math.round(firstFrameMs - bootAt) : '-'} ms  · 首网格 ${s.firstMeshMs !== null ? Math.round(s.firstMeshMs) : '-'} ms`,
       `XYZ: ${p.x.toFixed(3)} / ${p.y.toFixed(3)} / ${p.z.toFixed(3)}`,
       `Block: ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}  · Chunk: ${Math.floor(p.x / 16)} ${Math.floor(p.z / 16)}`,

@@ -14,6 +14,9 @@ export interface RemotePlayer extends PlayerState {
   bot?: boolean
 }
 
+/** 网关模式：offline=内置演示世界，live=VPS 网关连真实 MC 服务器，paper=Paper 插件中继 */
+export type GatewayMode = 'offline' | 'live' | 'paper'
+
 export type ClientMessage =
   | { type: 'hello'; username: string; version?: string; viewDistance?: number }
   | { type: 'move'; x: number; y: number; z: number; yaw: number; pitch: number; onGround?: boolean }
@@ -26,7 +29,7 @@ export type ClientMessage =
 export type ServerMessage =
   | {
       type: 'welcome'
-      mode: 'offline' | 'live'
+      mode: GatewayMode
       version: string
       protocolVersion: number
       seed: number
@@ -35,6 +38,9 @@ export type ServerMessage =
       minY: number
       seaLevel: number
       renderRadius: number
+      /** Paper 插件模式才会带：区块窗口基座与世界总高度 */
+      baseY?: number
+      fullHeight?: boolean
       player: PlayerState
       motd: string
       notice: string

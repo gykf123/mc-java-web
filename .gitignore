@@ -9,6 +9,9 @@ vps_ssh_key
 *.pfx
 *.p12
 
+# 本地工具链（JDK/Maven 等，绝不入库）
+.toolchain/
+
 # 依赖
 node_modules/
 .pnpm-store/
@@ -31,3 +34,8 @@ gateway/world/
 # 系统
 .DS_Store
 Thumbs.db
+
+# Java 构建产物
+paper-plugin/target/
+*.class
+*.jar

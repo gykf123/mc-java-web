@@ -203,6 +203,11 @@ body {
   color: #ffe07a;
   background: rgba(48, 34, 0, 0.72);
 }
+.notice.paper {
+  border-color: #6aa84f;
+  color: #d9f2c4;
+  background: rgba(20, 46, 20, 0.72);
+}
 
 .stats-line {
   position: absolute;

@@ -1,0 +1,46 @@
+# McWebRelay —— 浏览器加入本 Paper 服务器的中继插件
+#
+# 安装：把 McWebRelay-0.1.0.jar 丢进服务器 plugins/ 目录，重启即可。
+# 启动后控制台会打印「在线体验链接」，把它发给玩家就能在浏览器里进服。
+
+# 是否启用中继
+enabled: true
+
+# WebSocket 监听地址与端口。
+# 只监听本机时用 127.0.0.1，前面挂 Nginx 做 TLS；直接对公网则用 0.0.0.0。
+bind-address: 0.0.0.0
+port: 8081
+
+# 服务器公网地址与端口：只用于拼装控制台打印的体验链接，不影响监听。
+public-host: mc.example.com
+public-port: 8081
+
+# 前端页面地址。留空则打印 https://mc.example.com
+# 部署自己的前端后改成实际地址，例如 https://mc.your-domain.com
+public-frontend-url: ""
+
+# Origin 白名单：只有这些来源能升级 WebSocket。
+# 必须精确匹配（协议 + 域名 + 端口），不支持通配符。空 Origin 一律拒绝。
+allowed-origins:
+  - "http://localhost:5173"
+  - "http://127.0.0.1:5173"
+  # - "https://mc.your-domain.com"
+
+# 并发浏览器会话上限
+max-sessions: 8
+
+# 每会话每秒允许的消息数（令牌桶）
+rate-limit-per-second: 60
+
+# 下发区块半径（1-8），越大越吃带宽
+render-radius: 3
+
+# 区块窗口基座 Y。前端世界固定 128 层且从 y=0 起，
+# 所以这里保持 0，前端坐标 == 世界坐标。改成负值会让前端坐标发生偏移。
+base-y: 0
+
+# 每隔多少 tick 给每个会话发一个区块（20 tick = 1 秒）
+chunk-interval-ticks: 4
+
+# 前端顶部提示条文案
+notice: "Paper 插件中继模式：浏览器用户为观察者实体，可自由移动/挖掘/放置/聊天。"

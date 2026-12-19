@@ -3,7 +3,7 @@
 // 图集瓦片用作方块图标（image-rendering: pixelated 保持像素风）。
 import { atlasDataURL, ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../textures/atlas'
 import { HOTBAR, blockDef, type TileName } from '../world/blocks'
-import type { RemotePlayer } from '../net/protocol'
+import type { RemotePlayer, GatewayMode } from '../net/protocol'
 
 export interface HudCallbacks {
   onJoin: (username: string, gateway: string, viewDistance: number) => void
@@ -234,9 +234,17 @@ export class Hud {
     this.statsLine.dataset.mode = mode
   }
 
-  setNotice(notice: string, motd: string, mode: 'offline' | 'live'): void {
-    this.notice.textContent = mode === 'offline' ? `${notice} · ${motd}` : `${motd}`
+  setNotice(notice: string, motd: string, mode: GatewayMode): void {
+    // offline 必须显著标注「非真实服务器连接」；paper 是真实服务器，只提示中继身份
+    if (mode === 'offline') {
+      this.notice.textContent = `${notice} · ${motd}`
+    } else if (mode === 'paper') {
+      this.notice.textContent = notice ? `${motd} · ${notice}` : motd
+    } else {
+      this.notice.textContent = motd
+    }
     this.notice.classList.toggle('offline', mode === 'offline')
+    this.notice.classList.toggle('paper', mode === 'paper')
   }
 
   setLockHint(visible: boolean): void {
