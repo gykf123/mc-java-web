@@ -155,12 +155,16 @@ map $http_origin $allowed_origin {
 
 ### 9.1 形态与部署
 
-> **现状（诚实标注）**：本节描述的目标形态是「纯协议中继」——插件在进程内通过 TCP 向
-> `127.0.0.1:<server-port>` 发起真实的 MC 登录（handshake/login/play），服务端看到的是具名真实玩家。
-> 源码中的 Java 实现目前仍是上一版「会话式中继 + 主线程读区块」，正在重写；重写完成前，下文标有「（待重写）」的条目
-> 不代表已实现。安全默认已收紧：`allow-block-edit: false`，即浏览器会话默认只读。
+形态：「纯协议中继」——插件在进程内用一套手写的 MC 协议客户端，通过 TCP 向 `127.0.0.1:<server-port>`
+发起真实的 MC 登录（handshake → login → configuration → play），服务端看到的是一个真实登录的具名玩家
+（在服务器列表/在线人数/权限插件里与普通客户端一致）。浏览器侧只连插件的 WebSocket 端点，前端无需改动。
 
-目标形态（纯协议中继）：
+安全默认不变：`allow-block-edit: false`（浏览器会话默认只读），Origin 精确白名单、令牌桶限速、会话上限全部保留。
+
+> **实现状态**：源码正在从上一版「会话式中继 + 主线程读区块」重写为本节描述的纯协议中继；
+> 重写完成后 §9.7 会更新为真实运行记录。在此之前，下文描述的是目标实现而非既成事实。
+
+架构：
 
 ```
 浏览器 https://mc.example.com
@@ -173,17 +177,27 @@ Paper 进程
                                   （真实具名玩家登录，走原版登录/加密/压缩）
 ```
 
-现有实现（待重写）：
+插件侧包结构（`paper-plugin/src/main/java/dev/mcweb/relay/`）：
 
 ```
 Paper 进程
-  ├─ McWebRelayPlugin (onEnable)
-  │    ├─ RelayServer  (org.java_websocket, 内嵌端口，默认 8081)
-  │    ├─ RelaySession (每浏览器一条 WS，会话坐标，不占玩家名额)
-  │    ├─ ServerBridge (监听 BlockBreak/BlockPlace/AsyncPlayerChat 并广播)
-  │    └─ ChunkCodec     (主线程读 ChunkSnapshot → 128 高窗口 RLE+base64)
-  └─ Paper 世界/实体/聊天
+  ├─ McWebRelayPlugin (onEnable：建 RelayServer，打印体验链接，/mcweb 命令)
+  ├─ net/RelayServer  (org.java_websocket，内嵌端口，默认 8081；Origin 白名单/限流/会话上限)
+  │    └─ net/RelaySession (每浏览器一条 WS：应用层 JSON 协议 ↔ 上游 MC 包)
+  ├─ mc/McClient     (每会话一条 TCP 到 127.0.0.1:<server-port>：帧编解码 + zlib + 登录状态机)
+  ├─ mc/VarInt、mc/Nbt  (手写 VarInt/帧/字符串/NBT 最小实现)
+  ├─ world/ChunkCodec、world/PaletteMapper (真实 map_chunk → 128 高窗口 RLE+base64)
+  └─ ServerBridge (轻量：供 /mcweb 状态与广播辅助，不再承担协议职责)
 ```
+
+数据流（每个浏览器会话）：
+- 浏览器 `hello` → 建上游 TCP、握手（`protocol = 765`（1.20.4）、`next = 2`）、`login_start(username)` → 收到 `compress` 后启用 zlib → 回 `login_acknowledged` →
+  configuration 阶段：忽略 `registry_data`，回 `finish_configuration`，回显 `keep_alive` → 进入 play。
+- 上游 `map_chunk` / `chunk_batch_start|finished` / `block_change` / `multi_block_change` / `unload_chunk` → 转成前端已有的 `chunk` / `block_set` JSON 帧。
+- 浏览器 `move` → `position_look`；`chat`（`/` 开头走 `chat_command`，否则 `chat_message`）；`block_set` → `block_dig` + `block_place`（只读时回 `error: read_only`）。
+- 上游 `system_chat` / `player_chat` → `chat` 帧；`update_health` → `health`；`login`/`respawn` → `welcome.gamemode` 等。
+
+限制：WS 端点本身仍受 `allowed-origins`、`max-sessions`、令牌桶限制；`allow-block-edit=false` 时浏览器只能看与聊天。
 
 腐竹只需：
 1. 把 `McWebRelay-0.1.0.jar` 拷到 Paper 服务器的 `plugins/` 目录；
@@ -232,7 +246,9 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 
 两处差异（诚实说明）：
 - `welcome` 额外带 `baseY`/`fullHeight`；`baseY` 默认 0，使前端坐标 == 世界坐标；世界 y<0 的深层不发送。
-- 真实玩家身份使用 `OfflinePlayer` 查在线列表；浏览器会话目前不是 Bukkit `Player`，因此不等同于真实客户端登录的玩家（纯协议中继重写后将改为真实登录，服务端看到的就是具名玩家）。
+- 纯协议中继后浏览器会话在服务端就是一个真实登录的离线模式玩家（用户名由浏览器 `hello` 决定），
+  因此占用服务端玩家名额，并受服务端自身规则（AuthMe 等登录插件、白名单、权限）约束——
+  这正是预期行为：服主可用服务端插件正常管理这些连接。
 
 ### 9.5 安全约束
 
@@ -242,14 +258,14 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 - 仅有 `/mcweb <link|status|reload>` 一个运维命令，权限 `mcwebrelay.admin` 默认 OP。
 - 默认只监听所有网卡；生产建议把 `port` 绑到内网或仅用防火墙放行反代入口。
 
-### 9.7 权限与透明度
+### 9.6 权限与透明度
 
 - 浏览器会话在服务端**不是**隐身实体，不存在「绕过反作弊/饥饿」的设计目标；它就是一个受中继约束的普通连接。
 - 会话上限与限速对每个浏览器会话独立生效，超限拒绝。
 - 中继动作仅限协议允许的移动/视角/聊天；方块编辑默认关闭。
 - 文档与配置中不提供任何规避服务端规则的能力；服主可随时用 `/mcweb status` 查看会话数并停用插件。
 
-### 9.6 限制与诚实说明
+### 9.7 限制与诚实说明
 
 - **仅 Paper / Purpur / 兼容 Bukkit 插件的服务端**可用。Vanilla、Fabric、Forge、Velocity/BungeeCord 代理无插件体系，需使用方案 A 的 Node 网关。
 - 需要服务端能接受额外监听端口（`port`）；若托管商只给单端口，需要把中继端口反向代理到同一 443 的不同路径（当前 Nginx 配置按独立端口/域名，需按部署环境调整）。
