@@ -24,11 +24,12 @@ import org.bukkit.entity.Player;
 import org.java_websocket.WebSocket;
 
 /**
- * 单个浏览器会话：持有 WS 连接、自身虚拟玩家状态、待发送区块队列。
+ * 单个浏览器会话：持有 WS 连接、会话坐标与待发送区块队列。
  *
- * <p>「虚拟玩家」不是 Bukkit Player，而是插件自己维护的坐标 + 一个纸面上
- * 的实体名。因此它不占玩家名额、不受服务端反作弊影响，也无法被其他插件
- * 当作真玩家处理。这是 Paper 插件形态的固有限制，已在 README 说明。</p>
+ * <p>会话身份不是 Bukkit Player（不占用服务端玩家名额，也不参与原版战斗/饥饿等
+ * 玩家机制），因此它不等同于一个真实客户端登录的玩家。正在改造为「纯协议中继」
+ * 形态：由插件向 127.0.0.1 发起真实 TCP 登录，服务端看到的就是具名真实玩家。
+ * 在完成前，本类维持旧形态，默认只读（{@code allow-block-edit=false}）。</p>
  */
 public final class RelaySession {
 
@@ -236,6 +237,10 @@ public final class RelaySession {
             return;
         }
 
+        if (!config.allowBlockEdit()) {
+            send(Protocol.error("read_only", "本服务器默认只读：服主开启 allow-block-edit 后才能修改方块"));
+            return;
+        }
         bridge.applyBlockSet(this, bx, by, bz, blockId);
 
         JsonObject out = Protocol.msg("block_set");

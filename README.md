@@ -17,7 +17,7 @@
 
 | 入口 | 地址 | 状态 |
 |---|---|---|
-| 前端（GitHub Pages） | `https://mc.<your-domain>`（自定义域待绑定；当前可用 `https://<user>.github.io/mc-java-web/`） | 🟡 Pages 流水线已发布，自定义域 ⏳ 待域名 |
+| 前端（GitHub Pages） | `https://mc.<your-domain>`（自定义域待绑定；未绑定前可临时用 Pages 默认地址 `https://<github-user>.github.io/<repo>/`） | 🟡 Pages 流水线已发布，自定义域 ⏳ 待域名 |
 | 网关（VPS WSS） | `wss://api.example.com`（A 记录待接入） | ⏳ 待 VPS |
 | Paper 插件中继 | 由插件在服务器控制台打印体验链接 | ✅ 已在真实 Paper 1.20.4 验证：WS 集成 12/12、前端端到端 PASS（本地临时实例，验收后已停止） |
 | 本地离线演示 | `http://localhost:5173` | ✅ 可运行，页面显著标注「非真实服务器连接」 |
@@ -56,7 +56,7 @@
             (Paper 插件形态，可挂 Nginx TLS)     ▼
                                     ┌──────────────────────────┐
                                     │ Paper 进程内 McWebRelay   │
-                                    │  观察者会话 + 主线程读区块 │
+                                    │  WS 中继 ⇄ 内嵌协议客户端  │
                                     └──────────────────────────┘
 
   无 VPS 时：网关内置世界 + 本地机器人 → 离线演示模式（页面标注）
@@ -119,7 +119,8 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 | `render-radius` | `3` | 区块下发半径（1–8） |
 | `base-y` | `0` | 区块窗口基座，**保持 0**（前端世界 128 层从 y=0 起） |
 | `chunk-interval-ticks` | `4` | 每 N tick 给每会话发一块 |
-| `notice` | 观察者模式说明 | 前端 HUD 公告条文案 |
+| `allow-block-edit` | `false` | 是否允许浏览器会话挖/放方块，**默认只读** |
+| `notice` | 中继模式说明 | 前端 HUD 公告条文案 |
 
 运维命令：`/mcweb <link|status|reload>`（权限 `mcwebrelay.admin`，默认 OP）。
 
@@ -127,7 +128,8 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 
 - 仅 Paper / Purpur / 兼容 Bukkit 插件的服务端可用；Vanilla、Fabric、Forge、Velocity/BungeeCord 请用方案 A。
 - 需要服务端额外开放一个端口给中继；单端口托管商需自行把中继反代到 443 的子路径。
-- 浏览器用户是**观察者幽灵实体**：可自由移动、挖掘、放置、聊天，但不进入 Bukkit 玩家列表，不受饥饿/反作弊影响。
+- 浏览器会话目前**不等同于**真实客户端登录的玩家：它不是 Bukkit `Player`，也不进入玩家列表。移动/视角/聊天可用；方块编辑默认关闭（`allow-block-edit: false`），需服主显式开启。
+- 纯协议中继重写完成后，插件将改为在进程内向本服发起真实 TCP 登录，服务端看到的是具名真实玩家，届时上述限制会移除（详见 `docs/ARCHITECTURE.md` 第 9 节「现状（诚实标注）」）。
 
 ---
 
@@ -135,9 +137,11 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 
 | MC 版本 | 协议号 | 状态 |
 |---|---|---|
+| 1.20.1 | 763 | 🟡 `minecraft-data` 有映射，未单独实测 |
 | 1.20.4 | 765 | ✅ 网关默认版本，离线演示与集成测试通过 |
-| 1.20.x 其他小版本 | 763–765 | 🟡 依赖 `minecraft-data` 映射，未逐版本实测 |
-| 1.21.4 | 775 | ⏳ 真实测试服实测协议号为 775，`minecraft-data` 3.120.0 暂无映射，需升级依赖或等上游支持 |
+| 1.21.4 | 769 | ✅ 真实 1.21.4 离线模式服务器实测进服（空闲休眠型，需 `MC_CONNECT_TIMEOUT_MS=60000` 与重试） |
+| 1.21.5 | 770 | 🟡 `minecraft-data@3.120.0` 有映射，未单独实测 |
+| 其他版本 | — | 登录阶段报错并回传 `error`，不会静默失败 |
 
 不支持的版本会在登录阶段明确报错并回传 `error` 消息到前端，不会静默失败。
 
@@ -208,7 +212,7 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 
 | 记录 | 类型 | 值 | 用途 |
 |---|---|---|---|
-| `mc.<your-domain>` | CNAME | `<user>.github.io` | Pages 前端（另加 GitHub 提示的 `_github-pages-challenge` TXT 验证） |
+| `mc.<your-domain>` | CNAME | `<github-user>.github.io` | Pages 前端（另加 GitHub 提示的 `_github-pages-challenge` TXT 验证） |
 | `api.example.com` | A | VPS 公网 IP | 网关 WSS 入口 |
 
 ### 2. 前端（GitHub Pages）

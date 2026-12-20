@@ -21,6 +21,7 @@ public final class RelayConfig {
     private final int renderRadius;
     private final int baseY;
     private final int chunkIntervalTicks;
+    private final boolean allowBlockEdit;
     private final String publicFrontendUrl;
     private final String publicHost;
     private final int publicPort;
@@ -45,11 +46,13 @@ public final class RelayConfig {
         // 前端坐标 == 世界坐标，无需任何偏移。代价是 y<0 的深层洞穴不显示。
         this.baseY = c.getInt("base-y", 0);
         this.chunkIntervalTicks = Math.max(1, c.getInt("chunk-interval-ticks", 4));
+        // 默认只读：浏览器会话不默认具备改世界的能力，服主显式打开才生效。
+        this.allowBlockEdit = c.getBoolean("allow-block-edit", false);
         this.publicFrontendUrl = c.getString("public-frontend-url", "");
         this.publicHost = c.getString("public-host", "localhost");
         this.publicPort = c.getInt("public-port", this.port);
         this.notice = c.getString("notice",
-            "Paper 插件中继模式：浏览器用户为观察者实体，可自由移动/挖掘/放置/聊天。");
+            "浏览器中继会话：可移动/查看/聊天；方块编辑默认关闭，由服主在配置中开启。");
     }
 
     public static RelayConfig from(FileConfiguration c) {
@@ -65,6 +68,7 @@ public final class RelayConfig {
     public int renderRadius() { return renderRadius; }
     public int baseY() { return baseY; }
     public int chunkIntervalTicks() { return chunkIntervalTicks; }
+    public boolean allowBlockEdit() { return allowBlockEdit; }
     public String publicFrontendUrl() { return publicFrontendUrl; }
     public String publicHost() { return publicHost; }
     public int publicPort() { return publicPort; }

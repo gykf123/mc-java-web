@@ -155,16 +155,31 @@ map $http_origin $allowed_origin {
 
 ### 9.1 形态与部署
 
-插件 `McWebRelay` 用 Java 17 编写，运行在 Paper 服务端进程内，与服务端同生命周期：
+> **现状（诚实标注）**：本节描述的目标形态是「纯协议中继」——插件在进程内通过 TCP 向
+> `127.0.0.1:<server-port>` 发起真实的 MC 登录（handshake/login/play），服务端看到的是具名真实玩家。
+> 源码中的 Java 实现目前仍是上一版「会话式中继 + 主线程读区块」，正在重写；重写完成前，下文标有「（待重写）」的条目
+> 不代表已实现。安全默认已收紧：`allow-block-edit: false`，即浏览器会话默认只读。
+
+目标形态（纯协议中继）：
 
 ```
 浏览器 https://mc.example.com
   │  wss://<服务器域名或 IP>:<relay-port>  (前面可由 Nginx 终止 TLS)
   ▼
 Paper 进程
+  └─ McWebRelayPlugin (onEnable)
+       ├─ WS 中继端点（Origin 白名单 / 限流 / 会话上限）
+       └─ 每会话：内嵌 MC 协议客户端 ── TCP 127.0.0.1:<server-port> ──▶ 本服
+                                  （真实具名玩家登录，走原版登录/加密/压缩）
+```
+
+现有实现（待重写）：
+
+```
+Paper 进程
   ├─ McWebRelayPlugin (onEnable)
   │    ├─ RelayServer  (org.java_websocket, 内嵌端口，默认 8081)
-  │    ├─ RelaySession (每浏览器一条 WS，观察者幽灵实体，不占玩家名额)
+  │    ├─ RelaySession (每浏览器一条 WS，会话坐标，不占玩家名额)
   │    ├─ ServerBridge (监听 BlockBreak/BlockPlace/AsyncPlayerChat 并广播)
   │    └─ ChunkCodec     (主线程读 ChunkSnapshot → 128 高窗口 RLE+base64)
   └─ Paper 世界/实体/聊天
@@ -208,7 +223,8 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 | `render-radius` | `3` | 区块推送基准视距（1–8） |
 | `base-y` | `0` | 区块窗口基座；与前端 128 高/0 起点对齐，**保持 0** |
 | `chunk-interval-ticks` | `4` | 每多少 tick 给每会话发一块（主线程编码，避免卡 TPS） |
-| `notice` | 观察者模式说明文本 | 展示在 HUD 公告条 |
+| `notice` | 中继模式说明文本 | 展示在 HUD 公告条 |
+| `allow-block-edit` | `false` | 是否允许浏览器会话挖/放方块。**默认只读**，服主显式开启后才生效 |
 
 ### 9.4 与 Node 网关协议的兼容性
 
@@ -216,14 +232,22 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 
 两处差异（诚实说明）：
 - `welcome` 额外带 `baseY`/`fullHeight`；`baseY` 默认 0，使前端坐标 == 世界坐标；世界 y<0 的深层不发送。
-- 真实玩家身份使用 `OfflinePlayer` 查在线列表；浏览器用户是观察者幽灵实体，不进入 Bukkit 玩家列表、不受反作弊/饥饿影响。
+- 真实玩家身份使用 `OfflinePlayer` 查在线列表；浏览器会话目前不是 Bukkit `Player`，因此不等同于真实客户端登录的玩家（纯协议中继重写后将改为真实登录，服务端看到的就是具名玩家）。
 
 ### 9.5 安全约束
 
 - WS 升级阶段校验 `Origin`，不匹配直接关闭（1008）；空 Origin 也拒绝。
 - 超过 `max-sessions` 拒绝（1013）；单帧 ≤ 8192 字节；令牌桶限速。
+- **默认只读**：`allow-block-edit` 出厂 `false`，浏览器会话的 `block_set` 一律回 `error: read_only`，不修改世界；服主理解风险后才显式开启。
 - 仅有 `/mcweb <link|status|reload>` 一个运维命令，权限 `mcwebrelay.admin` 默认 OP。
 - 默认只监听所有网卡；生产建议把 `port` 绑到内网或仅用防火墙放行反代入口。
+
+### 9.7 权限与透明度
+
+- 浏览器会话在服务端**不是**隐身实体，不存在「绕过反作弊/饥饿」的设计目标；它就是一个受中继约束的普通连接。
+- 会话上限与限速对每个浏览器会话独立生效，超限拒绝。
+- 中继动作仅限协议允许的移动/视角/聊天；方块编辑默认关闭。
+- 文档与配置中不提供任何规避服务端规则的能力；服主可随时用 `/mcweb status` 查看会话数并停用插件。
 
 ### 9.6 限制与诚实说明
 
