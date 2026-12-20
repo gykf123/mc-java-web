@@ -11,6 +11,17 @@
 
 前端只负责渲染与输入，后端负责登录、加密、压缩、编解码。浏览器没有裸 TCP 能力，所以后端不可省略。
 
+### 特性
+
+- **浏览器即客户端**：WebGL2 渲染，区块网格化（相邻面剔除 + 按区块合并）在 Web Worker 中完成，图集纹理最近邻采样。
+- **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
+- **两种后端形态**：VPS 上的 Node 协议网关（任意 MC 服务器），或 Paper 插件中继（jar 丢进 `plugins/` 即完成）。
+- **离线演示模式**：没有 VPS 也能在 5 分钟内跑起来，页面显著标注「非真实服务器连接」。
+- **安全默认**：Origin 严格白名单（禁止 `*`）、令牌桶限速、会话上限、单帧上限；Paper 插件默认只读。
+- **仓库零密钥**：所有凭据只从环境变量 / GitHub Secrets 读取。
+
+> 本项目与 Mojang / Microsoft 无关，未获得其认可或赞助。详见文末[免责声明](#免责声明)。
+
 ---
 
 ## 访问地址
@@ -158,25 +169,91 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 
 ---
 
-## 本地运行（离线演示，无需 VPS）
+## Quick Start
+
+四条路径，按需选一条。
+
+### 路径 1：本地试玩（离线演示，5 分钟，无需 VPS）
 
 ```bash
-# 网关（Node ≥22）
+# 终端 A：网关（Node ≥22）
 cd gateway && npm install && npm run dev
 
-# 前端（另开终端）
+# 终端 B：前端
 cd frontend && npm install && npm run dev
 ```
 
-浏览器打开 `http://localhost:5173`，页面显著标注「非真实服务器连接 · 离线演示模式」。
+浏览器打开 `http://localhost:5173`，输入任意昵称即可进入内置世界。
+页面显著标注「非真实服务器连接 · 离线演示模式」。
 
-连接真实服务器（需要可达的 MC 服务器）：
+### 路径 2：接入你自己的 MC 服务器（本地网关）
 
 ```bash
 cd gateway
-MODE=live MC_HOST=your.server MC_PORT=25565 MC_VERSION=1.20.4 \
+MODE=live MC_HOST=<your-server> MC_PORT=25565 MC_VERSION=1.20.4 \
 ALLOWED_ORIGIN=http://localhost:5173 npm run dev
 ```
+
+- 服务器空闲休眠时把 `MC_CONNECT_TIMEOUT_MS` 调到 `60000` 以上。
+- 服务器装了 AuthMe 一类登录插件时，进服后在聊天框 `/register <密码> <密码>` 再 `/login <密码>`。
+- 版本支持见下方[已验证版本矩阵](#已验证版本矩阵)。
+
+### 路径 3：部署到 VPS（公网可访问）
+
+见下方[DNS 与部署步骤](#dns-与部署步骤待用户提供域名后执行)。
+
+### 路径 4：Paper 插件零运维（腐竹最快路径）
+
+把 `McWebRelay-0.1.0.jar` 丢进 Paper 服务器的 `plugins/` 目录并重启，
+控制台会打印可点击的在线体验链接。详见[Paper 插件中继](#paper-插件中继腐竹最快路径)。
+
+---
+
+## 配置参考（网关环境变量）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MODE` | `offline` | `offline` 离线演示 / `live` 连接真实服务器 |
+| `GATEWAY_HOST` | `0.0.0.0` | 监听地址；生产建议 `127.0.0.1` 由 Nginx 反代 |
+| `GATEWAY_PORT` | `3001` | 监听端口 |
+| `ALLOWED_ORIGIN` | `http://localhost:5173,http://127.0.0.1:5173` | 逗号分隔的 Origin 白名单，**禁止 `*`** |
+| `MAX_SESSIONS` | `32` | 并发会话上限 |
+| `MAX_WS_PAYLOAD` | `8192` | 单帧字节上限 |
+| `RATE_LIMIT_PER_SECOND` | `120` | 单会话令牌桶速率 |
+| `RENDER_RADIUS` | `3` | 区块下发半径（1–4） |
+| `MC_HOST` | 空 | 目标 MC 服务器地址（`live` 必填） |
+| `MC_PORT` | `25565` | 目标 MC 服务器端口 |
+| `MC_VERSION` | `1.20.4` | 目标服务器版本 |
+| `MC_CONNECT_TIMEOUT_MS` | `60000` | 上游连接超时（休眠服务器需 ≥60000） |
+| `MC_DEBUG_UPSTREAM` | 关 | 打印上游原始错误（仅排障） |
+| `WORLD_SEED` | `20261218` | 离线演示世界种子 |
+
+Paper 插件的配置项见[插件配置表](#配置pluginsmcwebrelayconfigyml首次启动自动生成)。
+
+---
+
+## FAQ / 排错
+
+**Q：页面一直停在「连接中」？**
+A：先确认网关在跑（`curl http://localhost:3001/health`），再确认前端用的 WS 地址与网关一致；
+跨域时检查 `ALLOWED_ORIGIN` 是否包含前端页面的完整 Origin（协议 + 域名 + 端口）。
+
+**Q：连真实服务器报版本不支持？**
+A：看[已验证版本矩阵](#已验证版本矩阵)，把 `MC_VERSION` 改成服务器实际版本；
+不支持的版本会在登录阶段明确报错并回传 `error`，不会静默失败。
+
+**Q：服务器显示休眠 / 连接超时？**
+A：空闲休眠的托管服务器需要先唤醒，把 `MC_CONNECT_TIMEOUT_MS` 设为 `60000` 以上并重试。
+
+**Q：进服后不能动、不能挖方块？**
+A：服务器装了 AuthMe 一类登录插件，先在聊天框 `/register <密码> <密码>` 再 `/login <密码>`。
+
+**Q：Paper 插件连不上？**
+A：检查 `plugins/McWebRelay/config.yml` 的 `allowed-origins` 是否包含你打开的前端地址；
+`public-frontend-url` 只影响控制台打印的链接，不影响连接。
+
+**Q：VPS 连不上 MC 服务器？**
+A：先跑 `bash scripts/probe-outbound.sh` 探测出站 TCP；若商家封端口，改用离线演示模式或 Paper 插件形态。
 
 ---
 
@@ -256,6 +333,16 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 - [`docs/BENCHMARK.md`](docs/BENCHMARK.md) — 性能基准（渲染 / 网关资源 / 复跑方法）
 - [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md) — 验收清单（逐项状态与证据）
 - [`docs/REPLICATION.md`](docs/REPLICATION.md) — 视觉与交互复刻对照清单（含完成度计算）
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — 贡献指南
+- [`CHANGELOG.md`](CHANGELOG.md) — 变更日志
+
+## 免责声明
+
+本项目是独立的第三方开源项目，与 Mojang Studios、Microsoft 及其关联公司**无关**，
+未获得其认可、赞助或授权。Minecraft 是 Mojang Studios 的商标。
+
+本项目不包含、不分发任何 Mojang 的游戏资源（纹理、音效、代码）；
+使用者需自行确保对目标服务器的连接符合该服务器的规则与所在地区的法律。
 
 ## License
 
