@@ -42,6 +42,11 @@ let selfId = ''
 const bootAt = performance.now()
 let firstFrameMs: number | null = null
 
+// 诊断用：记录 welcome / teleport 的时序，用于排查「进服卡在方块里」
+let teleportCount = 0
+let lastTeleport: { x: number; y: number; z: number; at: number } | null = null
+let welcomeAt: number | null = null
+
 /** 读世界坐标处方块；越界与未加载区块按空气处理 */
 function getBlock(x: number, y: number, z: number): number {
   if (y < 0 || y >= WORLD_HEIGHT) return AIR
@@ -130,6 +135,7 @@ function requestMissingChunks(px: number, pz: number): void {
 function onServerMessage(msg: ServerMessage): void {
   switch (msg.type) {
     case 'welcome': {
+      welcomeAt = performance.now()
       mode = msg.mode
       chunkBaseY = msg.baseY ?? 0
       selfId = msg.player.id
@@ -177,6 +183,11 @@ function onServerMessage(msg: ServerMessage): void {
       }
       voxels.set(k, data)
       ensureWorker().postMessage({ type: 'chunk', cx: msg.cx, cz: msg.cz, cols: msg.cols } satisfies WorkerIn)
+      // 区块晚到：玩家可能已经嵌进地形（例如服务器传送后才收到区块），向上脱困
+      if (controls?.isEmbedded()) {
+        const lifted = controls.unstick()
+        if (lifted) console.info('[chunk] 区块到达后脱困，已抬升到空位', controls.pose.y)
+      }
       break
     }
     case 'players': {
@@ -207,6 +218,8 @@ function onServerMessage(msg: ServerMessage): void {
       break
     }
     case 'teleport': {
+      teleportCount += 1
+      lastTeleport = { x: msg.x, y: msg.y, z: msg.z, at: performance.now() }
       controls?.setPose(msg.x, msg.y, msg.z, msg.yaw, msg.pitch)
       break
     }
@@ -374,7 +387,18 @@ function update(dt: number): void {
 
   // 1) 记录传送前位置，用来判断是否跨区块
   const before = { x: ctrl.pose.x, y: ctrl.pose.y, z: ctrl.pose.z }
-  ctrl.update(dt)
+  // 玩家所在区块尚未到达时冻结物理：否则会在无地形的世界里自由下落，区块到达后卡在方块中。
+  // 最多冻结 5s，避免服务器不发该区块时永久卡住。
+  const pcx = Math.floor(ctrl.pose.x / CHUNK_SIZE)
+  const pcz = Math.floor(ctrl.pose.z / CHUNK_SIZE)
+  const chunkLoaded = voxels.has(chunkKey(pcx, pcz))
+  if (chunkLoaded) {
+    freezeSince = 0
+  } else if (freezeSince === 0) {
+    freezeSince = performance.now()
+  }
+  const frozen = !chunkLoaded && performance.now() - freezeSince < 5000
+  if (!frozen) ctrl.update(dt)
   const p = ctrl.pose
   if (Math.floor(before.x / CHUNK_SIZE) !== Math.floor(p.x / CHUNK_SIZE) || Math.floor(before.z / CHUNK_SIZE) !== Math.floor(p.z / CHUNK_SIZE)) {
     requestMissingChunks(p.x, p.z)
@@ -414,6 +438,7 @@ function update(dt: number): void {
 }
 
 let lastRequestAt = 0
+let freezeSince = 0
 
 // 调试/自动化测试句柄：只暴露只读引用，便于 E2E 断言姿态、统计与协议往返。
 // 不含任何凭据，也不改变游戏逻辑。
@@ -432,6 +457,12 @@ let lastRequestAt = 0
   placeBlock: () => controls?.placeBlock(),
   get locked() { return controls?.isLocked ?? false },
   get target() { return controls?.target ?? null },
+  /** 诊断：welcome/teleport 时序，排查进服卡方块 */
+  get teleportCount() { return teleportCount },
+  get lastTeleport() { return lastTeleport },
+  get welcomeAt() { return welcomeAt },
+  get spawnAt() { return spawnPoint },
+  get embedded() { return controls ? controls.isEmbedded() : false },
 }
 
 renderer.setFogDistance(renderRadius)

@@ -248,6 +248,29 @@ export class Controls {
     if (moved) this.opts.onMove({ ...p })
   }
 
+  /** 当前是否与实心方块重叠（用于诊断“进服卡在方块里”） */
+  isEmbedded(): boolean {
+    return this.collidesAt(this.pose.x, this.pose.y, this.pose.z)
+  }
+
+  /**
+   * 脱困：与方块重叠时（区块晚到、服务器传送到实心格），向上找最近的空位并落位。
+   * 只抬不下，避免把玩家送到地下；返回是否真的移动了。
+   */
+  unstick(maxLift = 4): boolean {
+    if (!this.isEmbedded()) return false
+    const { x, z } = this.pose
+    const from = Math.floor(this.pose.y)
+    for (let d = 1; d <= maxLift; d++) {
+      const ny = from + d
+      if (!this.collidesAt(x, ny, z)) {
+        this.setPose(x, ny, z)
+        return true
+      }
+    }
+    return false
+  }
+
   private collidesAt(x: number, y: number, z: number): boolean {
     const minX = Math.floor(x - PLAYER_HALF_WIDTH)
     const maxX = Math.floor(x + PLAYER_HALF_WIDTH)
