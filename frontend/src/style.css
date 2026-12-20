@@ -353,35 +353,77 @@ body {
   place-items: center;
   padding: 24px;
   overflow: auto;
-  background: radial-gradient(circle at 50% 18%, #2b3a2b 0%, #101014 62%), #101014;
+  /* 像素泥土材质（16x16 手工网格，整数倍放大保持锐利）+ 顶部微光压暗 */
+  background-color: #0d0f0b;
+  background-image: linear-gradient(rgba(8, 12, 8, 0.7), rgba(6, 8, 6, 0.9)),
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'><rect width='16' height='16' fill='%23302419'/><rect x='0' y='0' width='4' height='4' fill='%233d2e20'/><rect x='4' y='2' width='3' height='3' fill='%23261b12'/><rect x='9' y='0' width='4' height='3' fill='%23392a1c'/><rect x='12' y='5' width='4' height='4' fill='%23281d14'/><rect x='0' y='6' width='3' height='3' fill='%23382a1c'/><rect x='5' y='7' width='4' height='4' fill='%232b2016'/><rect x='9' y='10' width='3' height='3' fill='%233a2c1d'/><rect x='2' y='11' width='4' height='4' fill='%23251b12'/><rect x='13' y='12' width='3' height='4' fill='%232e2217'/><rect x='6' y='13' width='3' height='3' fill='%23332819'/></svg>");
+  background-size: auto, 64px 64px;
+  background-repeat: repeat, repeat;
+  image-rendering: pixelated;
+}
+
+/* 背景上的柔和天光，避免整屏死黑 */
+#overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 70% 50% at 50% 0%, rgba(150, 210, 150, 0.16), transparent 70%);
 }
 #overlay[hidden] {
   display: none;
 }
 
 .panel {
+  position: relative;
   width: min(560px, 94vw);
   padding: 22px 24px 18px;
   border-style: solid;
   border-width: 12px;
   border-image: var(--panel-slice) 8 fill / 12px stretch;
   image-rendering: pixelated;
-  box-shadow: 0 12px 0 rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 0 rgba(0, 0, 0, 0.45), 0 0 0 2px #000, 0 0 60px rgba(0, 0, 0, 0.6);
 }
 
+/* 主标题：石质渐变 + 逐层落影，模仿原版 logo 的立体感 */
 .title {
-  margin: 0 0 4px;
-  font-size: 22px;
-  letter-spacing: 1px;
+  margin: 0 0 6px;
+  font-size: 30px;
+  line-height: 1.2;
+  letter-spacing: 2px;
   text-align: center;
-  color: #fff;
-  text-shadow: 3px 3px 0 #202020, 0 0 18px rgba(120, 255, 120, 0.18);
+  background: linear-gradient(#ffffff 0%, #dcdcdc 42%, #8f8f8f 52%, #eaeaea 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(2px 2px 0 #2b2b2b) drop-shadow(4px 4px 0 #141414)
+    drop-shadow(0 0 14px rgba(120, 255, 120, 0.14));
+  word-break: break-word;
 }
 .subtitle {
   margin-bottom: 16px;
   font-size: 12px;
   text-align: center;
   color: #c8c8c8;
+}
+/* 版本/模式徽章 */
+.badges {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.badge {
+  padding: 2px 7px;
+  font-size: 11px;
+  color: #e8e8e8;
+  background: rgba(0, 0, 0, 0.5);
+  border: 2px solid #5f5f5f;
+}
+.badge.ok {
+  color: #d9f2c4;
+  border-color: #4f8a1f;
 }
 
 .form {
@@ -456,15 +498,56 @@ body {
   margin-top: 14px;
 }
 
+/* 连接进度：原版加载条风格的绿白扫描条纹 */
+.join-progress {
+  height: 8px;
+  margin-top: 12px;
+  padding: 1px;
+  overflow: hidden;
+  background: #000;
+  border: 2px solid #7a7a7a;
+}
+.join-progress[hidden] {
+  display: none;
+}
+.join-progress-bar {
+  width: 38%;
+  height: 100%;
+  background: repeating-linear-gradient(90deg, #9fe070 0 8px, #4f8a1f 8px 16px);
+  box-shadow: 0 0 8px rgba(120, 255, 120, 0.35);
+  animation: mc-scan 1.15s linear infinite;
+}
+@keyframes mc-scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(265%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .join-progress-bar {
+    animation: none;
+    width: 100%;
+  }
+}
+
 .status {
   margin-top: 10px;
   min-height: 18px;
   font-size: 12px;
+  line-height: 1.5;
   text-align: center;
   color: #b6e58a;
 }
+/* 错误提示：黑色底 + 红色边条，避免只靠文字颜色 */
 .status.error {
-  color: #ff8a7a;
+  padding: 5px 8px;
+  color: #ffd7d1;
+  background: rgba(74, 16, 16, 0.75);
+  border-left: 3px solid #e0453a;
+  text-align: left;
+  white-space: pre-wrap;
 }
 
 .foot {
@@ -473,5 +556,19 @@ body {
   font-size: 11px;
   line-height: 1.6;
   color: #a8a8a8;
-  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  border-top: 2px solid rgba(255, 255, 255, 0.16);
+}
+.foot b {
+  color: #d8d8d8;
+  font-weight: normal;
+}
+
+@media (max-width: 520px) {
+  .panel {
+    padding: 16px 14px 14px;
+    border-width: 8px;
+  }
+  .title {
+    font-size: 22px;
+  }
 }

@@ -1,5 +1,6 @@
 // 前端装配层：把 Renderer（GPU）、mesher Worker（网格化）、GatewayClient（WS）、
 // Controls（输入与物理）、Hud（界面）串起来，并维护一份本地体素缓存供碰撞与射线拾取使用。
+import './style.css'
 import { Renderer, type RemoteAvatar } from './render/renderer'
 import type { WorkerIn, WorkerOut } from './render/mesher.worker'
 import { GatewayClient, type ConnectionStatus } from './net/client'

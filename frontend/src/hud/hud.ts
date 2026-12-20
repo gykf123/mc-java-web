@@ -54,6 +54,7 @@ export class Hud {
   private readonly held = EL('div', 'held')
   private readonly toastBox = EL('div', 'toast')
   private readonly lockHint = EL('div', 'lock-hint', '点击画面锁定鼠标 · F3 调试 · T 聊天')
+  private readonly joinProgress = EL('div', 'join-progress')
   private debugVisible = false
   private chatOpen = false
   private toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -114,7 +115,15 @@ export class Hud {
   private buildOverlay(): void {
     const panel = EL('div', 'panel')
     const title = EL('h1', 'title', 'MINECRAFT JAVA WEB')
-    const sub = EL('div', 'subtitle', '浏览器内加入 Minecraft Java 服务器 · 1.20.x')
+    const sub = EL('div', 'subtitle', '在浏览器里加入 Minecraft Java 服务器 · 无需安装客户端')
+
+    // 徽章：一眼看出支持范围与安全姿态
+    const badges = EL('div', 'badges')
+    badges.append(
+      EL('span', 'badge ok', 'Java 1.20.x / 1.21.x'),
+      EL('span', 'badge', '离线演示开箱即用'),
+      EL('span', 'badge', 'WSS 中继 · 零客户端安装'),
+    )
 
     const form = EL('div', 'form')
     const userRow = EL('label', 'field')
@@ -163,6 +172,9 @@ export class Hud {
 
     const status = EL('div', 'status')
     status.id = 'join-status'
+    this.joinProgress.id = 'join-progress'
+    this.joinProgress.hidden = true
+    this.joinProgress.append(EL('div', 'join-progress-bar'))
     const joinBtn = EL('button', 'mc-button primary', '加入世界') as HTMLButtonElement
     joinBtn.id = 'join-button'
     joinBtn.type = 'button'
@@ -172,12 +184,13 @@ export class Hud {
     const row = EL('div', 'button-row')
     row.append(joinBtn, retryBtn)
 
-    const foot = EL(
-      'div',
-      'foot',
-      '离线演示模式使用网关内置世界与本地机器人；live 模式要求网关能出站访问 MC 服务器端口。仓库零密钥，凭证只来自环境变量。',
+    const foot = EL('div', 'foot')
+    foot.append(
+      EL('div', '', '离线演示模式使用网关内置世界与本地机器人，无需任何外部服务器。'),
+      EL('div', '', 'live 模式由网关出站连接 MC 服务器，要求 VPS 能访问 25565 端口。'),
+      EL('div', '', '仓库零密钥：凭证只来自环境变量 / GitHub Secrets。'),
     )
-    panel.append(title, sub, form, row, status, foot)
+    panel.append(title, sub, badges, form, this.joinProgress, row, status, foot)
     this.overlay.innerHTML = ''
     this.overlay.append(panel)
 
@@ -189,8 +202,7 @@ export class Hud {
         this.setJoinStatus('用户名需为 3-16 位字母、数字或下划线', true)
         userInput.focus()
         return
-      }
-      if (gateway && !/^wss?:\/\//i.test(gateway)) {
+      }      if (gateway && !/^wss?:\/\//i.test(gateway)) {
         this.setJoinStatus('网关地址必须以 ws:// 或 wss:// 开头', true)
         gwInput.focus()
         return
@@ -209,6 +221,8 @@ export class Hud {
     if (!el) return
     el.textContent = text
     el.classList.toggle('error', isError)
+    // 等待中的提示以省略号结尾：显示扫描式进度条；出错或已完成则收起
+    this.joinProgress.hidden = isError || !text.endsWith('…')
   }
 
   showRetry(show: boolean): void {
@@ -225,6 +239,7 @@ export class Hud {
   hideOverlay(): void {
     this.overlay.hidden = true
     this.root.hidden = false
+    this.joinProgress.hidden = true
   }
 
   // ---------- 状态显示 ----------

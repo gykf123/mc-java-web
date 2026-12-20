@@ -156,13 +156,30 @@ try {
   }
 
   // 4) 放置方块：朝下放置，应在命中面外侧出现新方块
-  await sleep(300)
+  // 破坏后射线目标需下一帧重算，这里等目标变化而不是死等固定时长（避免 flaky）
+  await page
+    .waitForFunction(
+      (t) => {
+        const cur = window.__MCWEB__.target
+        return !!cur && !(cur.x === t.x && cur.y === t.y && cur.z === t.z)
+      },
+      target ?? { x: 0, y: 0, z: 0 },
+      { timeout: 5_000 },
+    )
+    .catch(() => undefined)
   const placeTarget = await page.evaluate(() => window.__MCWEB__.target)
   if (placeTarget) {
     const slot = { x: placeTarget.x + placeTarget.nx, y: placeTarget.y + placeTarget.ny, z: placeTarget.z + placeTarget.nz }
     const beforeId = await page.evaluate(({ x, y, z }) => window.__MCWEB__.getBlock(x, y, z), slot)
     await page.evaluate(() => window.__MCWEB__.placeBlock())
-    await sleep(600)
+    // 轮询等待方块真正出现（网关往返 + 广播回环），最多 3s
+    await page
+      .waitForFunction(
+        ({ x, y, z, prev }) => window.__MCWEB__.getBlock(x, y, z) !== prev,
+        { ...slot, prev: beforeId },
+        { timeout: 3_000 },
+      )
+      .catch(() => undefined)
     const afterId = await page.evaluate(({ x, y, z }) => window.__MCWEB__.getBlock(x, y, z), slot)
     check('放置方块：目标位置出现新方块', afterId !== 0 && afterId !== beforeId, `${beforeId} → ${afterId}`)
   } else {
