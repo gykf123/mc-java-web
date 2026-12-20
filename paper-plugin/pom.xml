@@ -4,12 +4,19 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>io.github.gykf123</groupId>
+  <groupId>dev.mcweb</groupId>
   <artifactId>mcwebrelay</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
   <name>McWebRelay</name>
   <description>Paper plugin relay: let browsers join this Minecraft server through WebSocket</description>
+
+  <licenses>
+    <license>
+      <name>MIT</name>
+      <url>https://opensource.org/licenses/MIT</url>
+    </license>
+  </licenses>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>

@@ -1,7 +1,7 @@
-package io.github.gykf123.mcwebrelay;
+package dev.mcweb.relay;
 
-import io.github.gykf123.mcwebrelay.net.Protocol;
-import io.github.gykf123.mcwebrelay.net.RelayServer;
+import dev.mcweb.relay.net.Protocol;
+import dev.mcweb.relay.net.RelayServer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;

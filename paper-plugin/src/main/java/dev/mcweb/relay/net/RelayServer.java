@@ -1,9 +1,9 @@
-package io.github.gykf123.mcwebrelay.net;
+package dev.mcweb.relay.net;
 
 import com.google.gson.JsonObject;
-import io.github.gykf123.mcwebrelay.McWebRelayPlugin;
-import io.github.gykf123.mcwebrelay.RelayConfig;
-import io.github.gykf123.mcwebrelay.ServerBridge;
+import dev.mcweb.relay.McWebRelayPlugin;
+import dev.mcweb.relay.RelayConfig;
+import dev.mcweb.relay.ServerBridge;
 import java.net.InetSocketAddress;
 import java.util.Collection;
 import java.util.Map;

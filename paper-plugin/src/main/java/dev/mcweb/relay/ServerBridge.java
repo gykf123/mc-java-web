@@ -1,9 +1,9 @@
-package io.github.gykf123.mcwebrelay;
+package dev.mcweb.relay;
 
-import io.github.gykf123.mcwebrelay.net.RelayServer;
-import io.github.gykf123.mcwebrelay.net.RelaySession;
-import io.github.gykf123.mcwebrelay.world.ChunkCodec;
-import io.github.gykf123.mcwebrelay.world.PaletteMapper;
+import dev.mcweb.relay.net.RelayServer;
+import dev.mcweb.relay.net.RelaySession;
+import dev.mcweb.relay.world.ChunkCodec;
+import dev.mcweb.relay.world.PaletteMapper;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;

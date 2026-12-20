@@ -17,7 +17,7 @@
 
 | 入口 | 地址 | 状态 |
 |---|---|---|
-| 前端（GitHub Pages） | `https://mc.example.com`（自定义域待绑定；当前可用 `https://gykf123.github.io/mc-java-web/`） | 🟡 Pages 流水线已发布，自定义域 ⏳ 待域名 |
+| 前端（GitHub Pages） | `https://mc.<your-domain>`（自定义域待绑定；当前可用 `https://<user>.github.io/mc-java-web/`） | 🟡 Pages 流水线已发布，自定义域 ⏳ 待域名 |
 | 网关（VPS WSS） | `wss://api.example.com`（A 记录待接入） | ⏳ 待 VPS |
 | Paper 插件中继 | 由插件在服务器控制台打印体验链接 | ✅ 已在真实 Paper 1.20.4 验证：WS 集成 12/12、前端端到端 PASS（本地临时实例，验收后已停止） |
 | 本地离线演示 | `http://localhost:5173` | ✅ 可运行，页面显著标注「非真实服务器连接」 |
@@ -208,7 +208,7 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 
 | 记录 | 类型 | 值 | 用途 |
 |---|---|---|---|
-| `mc.example.com` | CNAME | `gykf123.github.io` | Pages 前端（另加 GitHub 提示的 `_github-pages-challenge` TXT 验证） |
+| `mc.<your-domain>` | CNAME | `<user>.github.io` | Pages 前端（另加 GitHub 提示的 `_github-pages-challenge` TXT 验证） |
 | `api.example.com` | A | VPS 公网 IP | 网关 WSS 入口 |
 
 ### 2. 前端（GitHub Pages）
@@ -220,7 +220,7 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 
 ```bash
 # VPS 上
-git clone https://github.com/gykf123/mc-java-web.git && cd mc-java-web
+git clone https://github.com/example/mc-java-web.git && cd mc-java-web
 cp .env.example .env && vim .env       # 填 MC_HOST / MC_PORT / DOMAIN / ALLOWED_ORIGIN
 bash scripts/probe-outbound.sh         # 先探测出站 TCP 是否可达
 bash scripts/init-letsencrypt.sh       # certbot 为 api.<domain> 签证书

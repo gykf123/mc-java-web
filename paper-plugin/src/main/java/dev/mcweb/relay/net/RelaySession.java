@@ -1,13 +1,13 @@
-package io.github.gykf123.mcwebrelay.net;
+package dev.mcweb.relay.net;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import io.github.gykf123.mcwebrelay.McWebRelayPlugin;
-import io.github.gykf123.mcwebrelay.RelayConfig;
-import io.github.gykf123.mcwebrelay.ServerBridge;
-import io.github.gykf123.mcwebrelay.world.ChunkCodec;
+import dev.mcweb.relay.McWebRelayPlugin;
+import dev.mcweb.relay.RelayConfig;
+import dev.mcweb.relay.ServerBridge;
+import dev.mcweb.relay.world.ChunkCodec;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;

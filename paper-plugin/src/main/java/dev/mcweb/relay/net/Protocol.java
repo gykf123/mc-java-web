@@ -1,4 +1,4 @@
-package io.github.gykf123.mcwebrelay.net;
+package dev.mcweb.relay.net;
 
 import com.google.gson.JsonObject;
 

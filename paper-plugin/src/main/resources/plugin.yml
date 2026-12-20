@@ -1,10 +1,10 @@
 name: McWebRelay
 version: 0.1.0
-main: io.github.gykf123.mcwebrelay.McWebRelayPlugin
+main: dev.mcweb.relay.McWebRelayPlugin
 api-version: '1.20'
-description: 让浏览器通过 WebSocket 加入本 Paper 服务器（观察者/建造者视角，不占用玩家名额）
-author: gykf123
-website: https://github.com/gykf123/mc-java-web
+description: 让浏览器通过 WebSocket 加入本 Paper 服务器（默认只读观察，可在配置中允许交互）
+authors: [mc-web contributors]
+website: https://github.com/example/mc-java-web
 folia-supported: false
 
 commands:

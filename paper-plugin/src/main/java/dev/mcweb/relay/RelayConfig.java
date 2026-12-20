@@ -1,4 +1,4 @@
-package io.github.gykf123.mcwebrelay;
+package dev.mcweb.relay;
 
 import java.util.ArrayList;
 import java.util.List;

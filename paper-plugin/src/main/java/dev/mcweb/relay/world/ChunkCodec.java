@@ -1,4 +1,4 @@
-package io.github.gykf123.mcwebrelay.world;
+package dev.mcweb.relay.world;
 
 import java.io.ByteArrayOutputStream;
 import java.util.Base64;

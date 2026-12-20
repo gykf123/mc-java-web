@@ -1,4 +1,4 @@
-package io.github.gykf123.mcwebrelay.world;
+package dev.mcweb.relay.world;
 
 import java.util.Locale;
 import java.util.regex.Pattern;
