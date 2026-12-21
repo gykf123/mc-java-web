@@ -11,6 +11,12 @@ enabled: true
 bind-address: 0.0.0.0
 port: 8081
 
+# 中继向哪个 MC 服务端发起真实协议登录。
+# 默认 127.0.0.1 + 0（0 = 自动取本服 server.properties 的 server-port）。
+# 只有把中继单独跑在另一台机器上时才需要改。
+server-host: 127.0.0.1
+server-port: 0
+
 # 服务器公网地址与端口：只用于拼装控制台打印的体验链接，不影响监听。
 public-host: mc.example.com
 public-port: 8081
@@ -39,7 +45,7 @@ render-radius: 3
 # 所以这里保持 0，前端坐标 == 世界坐标。改成负值会让前端坐标发生偏移。
 base-y: 0
 
-# 每隔多少 tick 给每个会话发一个区块（20 tick = 1 秒）
+# 已废弃：纯协议中继下区块节奏由 MC 服务端视距控制，此项不再生效（保留仅为兼容旧配置）。
 chunk-interval-ticks: 4
 
 # 是否允许浏览器会话修改方块（挖/放）。
@@ -47,4 +53,4 @@ chunk-interval-ticks: 4
 allow-block-edit: false
 
 # 前端顶部提示条文案
-notice: "浏览器中继会话：可移动/查看/聊天；方块编辑默认关闭，由服主在配置中开启。"
+notice: "浏览器中继会话：以真实玩家身份登录本服，受服务端规则与登录插件约束；方块编辑默认关闭，由服主在配置中开启。"

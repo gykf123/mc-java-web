@@ -3,7 +3,6 @@ package dev.mcweb.relay.net;
 import com.google.gson.JsonObject;
 import dev.mcweb.relay.McWebRelayPlugin;
 import dev.mcweb.relay.RelayConfig;
-import dev.mcweb.relay.ServerBridge;
 import java.net.InetSocketAddress;
 import java.util.Collection;
 import java.util.Map;
@@ -23,23 +22,21 @@ import org.java_websocket.server.WebSocketServer;
  *   <li>会话总数不超过 {@code max-sessions}，超出 1013；</li>
  *   <li>所有前端入站帧先过协议校验，非法帧回 error 而不是异常。</li>
  * </ul>
- * 区块编码在单独的编码线程上做，主线程只负责切快照，避免服务端 tick 抖动。</li>
+ * 本类只负责 WS 接入与安全闸门；每个会话自己用 {@code McClient} 向本机回环地址
+ * 发起真实 MC 协议登录，因此这里不再有 Bukkit 事件桥、区块队列或主线程 ticker。</li>
  */
 public final class RelayServer extends WebSocketServer {
 
     private final McWebRelayPlugin plugin;
     private final RelayConfig config;
-    private final ServerBridge bridge;
     private final Map<WebSocket, RelaySession> sessions = new ConcurrentHashMap<>();
     private final AtomicInteger sessionSeq = new AtomicInteger();
     private volatile boolean running;
-    private long tickerTaskId = -1L;
 
-    public RelayServer(McWebRelayPlugin plugin, RelayConfig config, ServerBridge bridge) {
+    public RelayServer(McWebRelayPlugin plugin, RelayConfig config) {
         super(new InetSocketAddress(config.bindAddress(), config.port()));
         this.plugin = plugin;
         this.config = config;
-        this.bridge = bridge;
         setReuseAddr(true);
         setConnectionLostTimeout(30);
     }
@@ -48,10 +45,6 @@ public final class RelayServer extends WebSocketServer {
     public void onStart() {
         this.running = true;
         plugin.getLogger().info("WebSocket 中继监听 " + config.bindAddress() + ":" + config.port());
-        // 区块流调度放在主线程：主线程切快照，编码线程压缩。
-        tickerTaskId = plugin.getServer().getScheduler()
-            .runTaskTimer(plugin, this::drainChunkQueues, config.chunkIntervalTicks(), config.chunkIntervalTicks())
-            .getTaskId();
     }
 
     @Override
@@ -68,7 +61,7 @@ public final class RelayServer extends WebSocketServer {
             return;
         }
         String id = "w" + sessionSeq.incrementAndGet() + "-" + UUID.randomUUID().toString().substring(0, 8);
-        RelaySession session = new RelaySession(plugin, config, bridge, this, conn, id);
+        RelaySession session = new RelaySession(plugin, config, this, conn, id);
         sessions.put(conn, session);
         plugin.getLogger().info("浏览器连接接入 " + id + "（来自 " + origin + "），当前会话数 " + sessions.size());
     }
@@ -91,15 +84,6 @@ public final class RelayServer extends WebSocketServer {
     @Override
     public void onError(WebSocket conn, Exception ex) {
         plugin.getLogger().warning("WebSocket 错误: " + ex.getMessage());
-    }
-
-    /** 每 chunkIntervalTicks 每会话发一个区块。ChunkSnapshot 非线程安全，
-     *  所以编码放在主线程做完；限流就是让它的开销摊薄到多个 tick 上。 */
-    private void drainChunkQueues() {
-        if (!running) return;
-        for (RelaySession session : sessions.values()) {
-            session.flushOneChunk();
-        }
     }
 
     public Collection<RelaySession> sessions() {
@@ -142,14 +126,10 @@ public final class RelayServer extends WebSocketServer {
         }
     }
 
-    /** 重载配置时重启：先关 ticker 与会话，再关端口。 */
+    /** 重载配置时重启：先关会话，再关端口。 */
     @Override
     public void stop(int timeout, String reason) throws InterruptedException {
         running = false;
-        if (tickerTaskId != -1L) {
-            plugin.getServer().getScheduler().cancelTask((int) tickerTaskId);
-            tickerTaskId = -1L;
-        }
         for (RelaySession s : sessions.values()) s.close();
         sessions.clear();
         super.stop(timeout, reason);

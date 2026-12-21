@@ -15,6 +15,8 @@ public final class RelayConfig {
     private final boolean enabled;
     private final String bindAddress;
     private final int port;
+    private final String serverHost;
+    private final int serverPort;
     private final List<String> allowedOrigins;
     private final int maxSessions;
     private final int rateLimitPerSecond;
@@ -31,6 +33,9 @@ public final class RelayConfig {
         this.enabled = c.getBoolean("enabled", true);
         this.bindAddress = c.getString("bind-address", "0.0.0.0");
         this.port = c.getInt("port", 8081);
+        // 中继向哪个 MC 服务端发起真实协议登录。默认本机回环 + 服务端自身端口。
+        this.serverHost = c.getString("server-host", "127.0.0.1");
+        this.serverPort = c.getInt("server-port", 0);
         this.allowedOrigins = new ArrayList<>();
         for (String s : c.getStringList("allowed-origins")) {
             if (s != null && !s.isBlank()) allowedOrigins.add(s.trim().toLowerCase());
@@ -52,7 +57,7 @@ public final class RelayConfig {
         this.publicHost = c.getString("public-host", "localhost");
         this.publicPort = c.getInt("public-port", this.port);
         this.notice = c.getString("notice",
-            "浏览器中继会话：可移动/查看/聊天；方块编辑默认关闭，由服主在配置中开启。");
+            "浏览器中继会话：以真实玩家身份登录本服，受服务端规则与登录插件约束；方块编辑默认关闭，由服主在配置中开启。");
     }
 
     public static RelayConfig from(FileConfiguration c) {
@@ -62,6 +67,9 @@ public final class RelayConfig {
     public boolean enabled() { return enabled; }
     public String bindAddress() { return bindAddress; }
     public int port() { return port; }
+    public String serverHost() { return serverHost; }
+    /** 0 表示未配置，由调用方回退到 {@code server.getPort()}。 */
+    public int serverPort() { return serverPort; }
     public List<String> allowedOrigins() { return allowedOrigins; }
     public int maxSessions() { return maxSessions; }
     public int rateLimitPerSecond() { return rateLimitPerSecond; }

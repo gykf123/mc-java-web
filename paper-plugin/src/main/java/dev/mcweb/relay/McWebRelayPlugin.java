@@ -12,14 +12,14 @@ import org.bukkit.plugin.java.JavaPlugin;
  * McWebRelay 主类：在 Paper 服务端进程内起一个 WebSocket 中继端点，
  * 让浏览器前端直接连上来，无需额外的 VPS 网关。
  *
- * <p>生命周期：onEnable 读配置 → 启动 WS 服务器 → 注册 Bukkit 事件桥接 →
- * 打印「在线体验链接」；onDisable 关闭所有会话与端口。</p>
+ * <p>生命周期：onEnable 读配置 → 启动 WS 服务器 → 打印「在线体验链接」；
+ * onDisable 关闭所有会话与端口。每个浏览器会话自己向本机 MC 服务端发起
+ * 真实协议登录，插件不监听 Bukkit 事件、不伪造玩家。</p>
  */
 public final class McWebRelayPlugin extends JavaPlugin {
 
     private RelayConfig config;
     private RelayServer server;
-    private ServerBridge bridge;
 
     @Override
     public void onEnable() {
@@ -31,11 +31,7 @@ public final class McWebRelayPlugin extends JavaPlugin {
             return;
         }
 
-        bridge = new ServerBridge(this);
-        bridge.register();
-
-        server = new RelayServer(this, config, bridge);
-        bridge.bind(server);
+        server = new RelayServer(this, config);
         try {
             server.start();
         } catch (Exception e) {
@@ -57,10 +53,6 @@ public final class McWebRelayPlugin extends JavaPlugin {
             }
             server = null;
         }
-        if (bridge != null) {
-            bridge.unregister();
-            bridge = null;
-        }
         getLogger().info("McWebRelay 已关闭。");
     }
 
@@ -71,10 +63,6 @@ public final class McWebRelayPlugin extends JavaPlugin {
 
     public RelayConfig relayConfig() {
         return config;
-    }
-
-    public ServerBridge bridge() {
-        return bridge;
     }
 
     /** 控制台醒目横幅：服主复制这一行就能发给玩家。 */
@@ -123,8 +111,7 @@ public final class McWebRelayPlugin extends JavaPlugin {
                         Thread.currentThread().interrupt();
                     }
                 }
-                server = new RelayServer(this, config, bridge);
-                bridge.bind(server);
+                server = new RelayServer(this, config);
                 try {
                     server.start();
                     sender.sendMessage("§a[McWebRelay] 已重载配置并重启中继。");
@@ -141,7 +128,7 @@ public final class McWebRelayPlugin extends JavaPlugin {
         }
     }
 
-    /** 供 ServerBridge 使用的版本字符串。 */
+    /** 服务端版本字符串，写入 welcome 帧供前端展示。 */
     public String serverVersion() {
         return Bukkit.getVersion();
     }

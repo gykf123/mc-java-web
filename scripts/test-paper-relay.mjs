@@ -5,6 +5,11 @@
 // 运行：node scripts/test-paper-relay.mjs
 // 环境变量：PAPER_WS（默认 ws://127.0.0.1:8081）、PAPER_ORIGIN（默认 http://localhost:5173）
 import { setTimeout as sleep } from 'node:timers/promises'
+import { createRequire } from 'node:module'
+
+// 本机 Node 18 没有全局 WebSocket，统一用 gateway 依赖的 ws 库。
+const require = createRequire(new URL('../gateway/', import.meta.url))
+const WebSocket = require('ws')
 
 const WS_URL = process.env.PAPER_WS || 'ws://127.0.0.1:8081'
 const ORIGIN = process.env.PAPER_ORIGIN || 'http://localhost:5173'
@@ -20,10 +25,10 @@ function open({ url = WS_URL, origin = ORIGIN } = {}) {
   const ws = new WebSocket(url, origin ? { headers: { Origin: origin } } : undefined)
   const inbox = []
   const waiters = []
-  ws.addEventListener('message', (ev) => {
+  ws.on('message', (data) => {
     let msg
     try {
-      msg = JSON.parse(ev.data)
+      msg = JSON.parse(data.toString())
     } catch {
       return
     }
@@ -36,8 +41,8 @@ function open({ url = WS_URL, origin = ORIGIN } = {}) {
     }
   })
   const opened = new Promise((resolve, reject) => {
-    ws.addEventListener('open', () => resolve(true))
-    ws.addEventListener('error', () => reject(new Error('ws error')))
+    ws.on('open', () => resolve(true))
+    ws.on('error', () => reject(new Error('ws error')))
     setTimeout(() => reject(new Error('ws open timeout')), 8000)
   })
   return {
@@ -71,7 +76,7 @@ try {
     await bad.opened
     // 若握手成功但随即被关闭，也算拒绝
     await Promise.race([
-      new Promise((r) => bad.ws.addEventListener('close', () => r('closed'))),
+      new Promise((r) => bad.ws.on('close', () => r('closed'))),
       sleep(2500).then(() => 'open'),
     ]).then((r) => {
       rejected = r === 'closed'

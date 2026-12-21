@@ -56,6 +56,7 @@ public final class Protocol {
         o.addProperty("notice", notice);
 
         JsonObject player = new JsonObject();
+        player.addProperty("id", identity.id());
         player.addProperty("name", identity.username());
         player.addProperty("x", identity.x());
         player.addProperty("y", identity.y());
@@ -68,7 +69,7 @@ public final class Protocol {
 
     /** 极简身份载体，避免 welcome 构造时依赖 Bukkit 对象。 */
     public record RelayIdentity(
-        String username, String version, long seed, int renderRadius,
+        String id, String username, String version, long seed, int renderRadius,
         double x, double y, double z, float yaw, float pitch, boolean fullHeight) {
     }
 }
