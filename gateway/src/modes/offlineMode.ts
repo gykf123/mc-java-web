@@ -3,7 +3,7 @@ import { World } from '../world/world.js'
 import { spawnPoint } from '../world/generator.js'
 import { DemoBot } from './demoBot.js'
 import { SEA_LEVEL, WORLD_HEIGHT, CHUNK_SIZE, BLOCK_NAMES } from '../world/blocks.js'
-import type { ClientMessage, PlayerState, RemotePlayer, ServerMessage } from '../protocol/messages.js'
+import type { ClientMessage, PlayerState, RemotePlayer, ServerMessage, InventorySlot } from '../protocol/messages.js'
 
 export interface SessionSink {
   send(msg: ServerMessage): void
@@ -19,9 +19,27 @@ interface Session {
   known: Set<string>
   lastMoveAt: number
   lastChatAt: number
+  /** 当前选中的快捷栏槽（0-8），演示模式没有上游背包，只影响前端与放置取用 */
+  selectedSlot: number
 }
 
 export const OFFLINE_NOTICE = '非真实服务器连接 · 离线演示模式（内置世界 + 本地机器人）'
+
+/**
+ * 演示模式的「演示物品栏」：真实服务器不会自动发新手物品，这里只用于离线演示世界，
+ * 通过 source='demo' 显式标记，前端会打上「演示物品」标签，不与 live 模式混淆。
+ */
+export const DEMO_HOTBAR: InventorySlot[] = [
+  { id: 3, name: 'grass_block', label: '草方块', count: 1, blockId: 3 },
+  { id: 2, name: 'dirt', label: '泥土', count: 1, blockId: 2 },
+  { id: 1, name: 'stone', label: '石头', count: 1, blockId: 1 },
+  { id: 10, name: 'cobblestone', label: '圆石', count: 1, blockId: 10 },
+  { id: 8, name: 'oak_planks', label: '木板', count: 1, blockId: 8 },
+  { id: 6, name: 'oak_log', label: '原木', count: 1, blockId: 6 },
+  { id: 9, name: 'glass', label: '玻璃', count: 1, blockId: 9 },
+  { id: 4, name: 'sand', label: '沙子', count: 1, blockId: 4 },
+  { id: 7, name: 'oak_leaves', label: '树叶', count: 1, blockId: 7 },
+]
 export const OFFLINE_MOTD = '离线演示世界 · Offline Demo World'
 
 export class OfflineMode {
@@ -59,6 +77,7 @@ export class OfflineMode {
       known: new Set(),
       lastMoveAt: 0,
       lastChatAt: 0,
+      selectedSlot: 0,
     }
     this.sessions.set(id, s)
     sink.send({
@@ -77,6 +96,8 @@ export class OfflineMode {
       notice: OFFLINE_NOTICE,
     })
     this.sendAround(s)
+    // 演示模式没有真实服务器背包，这里显式下发 source='demo' 的演示物品，前端必须标注「演示物品」
+    s.sink.send({ type: 'inventory', source: 'demo', selected: s.selectedSlot, slots: DEMO_HOTBAR })
     this.streamChunks(s, true)
     this.broadcast({ type: 'chat', from: '系统', text: `${name} 加入了演示世界`, ts: Date.now() }, id)
     this.ensureTicking()
@@ -128,6 +149,12 @@ export class OfflineMode {
         for (const other of this.sessions.values()) {
           if (this.inRange(other, msg.x >> 4, msg.z >> 4)) this.pushChunk(other, msg.x >> 4, msg.z >> 4)
         }
+        break
+      }
+      case 'select_slot': {
+        s.selectedSlot = msg.index
+        // 演示模式广播给本人即可（其它玩家不需要知道别人的手持槽）
+        s.sink.send({ type: 'inventory', source: 'demo', selected: s.selectedSlot, slots: DEMO_HOTBAR })
         break
       }
       case 'viewport': {

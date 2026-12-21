@@ -2,14 +2,18 @@
 // 聊天框、Tab 玩家列表、F3 调试信息、连接状态与离线演示横幅。
 // 图集瓦片用作方块图标（image-rendering: pixelated 保持像素风）。
 import { atlasDataURL, ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../textures/atlas'
-import { HOTBAR, blockDef, type TileName } from '../world/blocks'
-import type { RemotePlayer, GatewayMode } from '../net/protocol'
+import { blockDef, type TileName } from '../world/blocks'
+import type { RemotePlayer, GatewayMode, ItemStackInfo, ServerMessage } from '../net/protocol'
+
+type InventoryMessage = Extract<ServerMessage, { type: 'inventory' }>
 
 export interface HudCallbacks {
   onJoin: (username: string, gateway: string, viewDistance: number) => void
   onChatSubmit: (text: string) => void
   onChatClose: () => void
   onRetry: () => void
+  /** 快捷栏选择变化（点按某个槽）时回调 */
+  onHotbarPick?: (index: number) => void
 }
 
 const EL = (tag: string, cls?: string, text?: string): HTMLElement => {
@@ -51,6 +55,8 @@ export class Hud {
   private readonly hearts = EL('div', 'hearts')
   private readonly foods = EL('div', 'foods')
   private readonly hotbar = EL('div', 'hotbar')
+  /** 演示物品标注：只有 source='demo' 时显示，live 模式永不显示 */
+  private readonly hotbarTag = EL('div', 'hotbar-tag', '演示物品')
   private readonly held = EL('div', 'held')
   private readonly toastBox = EL('div', 'toast')
   private readonly lockHint = EL('div', 'lock-hint', '点击画面锁定鼠标 · F3 调试 · T 聊天')
@@ -58,6 +64,10 @@ export class Hud {
   private debugVisible = false
   private chatOpen = false
   private toastTimer: ReturnType<typeof setTimeout> | null = null
+  /** 快捷栏数据：9 槽，全部来自网关 inventory 消息；null = 空槽（服务器没给就空手） */
+  private slots: (ItemStackInfo | null)[] = new Array(9).fill(null)
+  private slotSource: 'live' | 'demo' = 'live'
+  private selectedSlot = 0
 
   constructor(hudRoot: HTMLElement, overlay: HTMLElement) {
     this.root = hudRoot
@@ -70,14 +80,15 @@ export class Hud {
     const bottom = EL('div', 'hud-bottom')
     const bars = EL('div', 'bars')
     bars.append(this.hearts, this.foods)
-    bottom.append(bars, this.hotbar)
+    bottom.append(bars, this.hotbar, this.hotbarTag)
     hudRoot.append(this.crosshair, bottom, this.held, this.toastBox, this.lockHint)
-    this.held.style.backgroundImage = `url(${this.atlasUrl})`
+    this.held.hidden = true
     this.debugBox.hidden = true
     this.playerList.hidden = true
     this.chatLog.hidden = false
     this.chatBox.hidden = true
     this.lockHint.hidden = true
+    this.hotbarTag.hidden = true
 
     this.chatInput.type = 'text'
     this.chatInput.maxLength = 256
@@ -322,21 +333,81 @@ export class Hud {
 
   setHotbar(index: number): void {
     const i = ((index % 9) + 9) % 9
+    this.selectedSlot = i
     this.hotbar.dataset.selected = String(i)
     document.body.dataset.hotbar = String(i)
     this.hotbar.querySelectorAll('.slot').forEach((el, j) => el.classList.toggle('selected', j === i))
-    const id = HOTBAR[i] ?? HOTBAR[0]
-    this.setHeld(id)
+    this.setHeld(this.slots[i] ?? null)
   }
 
-  private setHeld(id: number): void {
-    const def = blockDef(id)
-    const tileIdx = tileIndex(def.top)
-    const col = tileIdx % ATLAS_COLS
-    const row = Math.floor(tileIdx / ATLAS_COLS)
-    const S = 64
-    this.held.style.backgroundSize = `${ATLAS_COLS * S}px ${ATLAS_ROWS * S}px`
-    this.held.style.backgroundPosition = `${-col * S}px ${-row * S}px`
+  /**
+   * 用网关下发的真实背包数据重建快捷栏。
+   * live：服务器没给的槽就是空槽，不显示任何物品、不显示手持物；
+   * demo：离线演示世界的固定物品，额外亮出「演示物品」标注以示区分。
+   */
+  setInventory(inv: InventoryMessage): void {
+    this.slotSource = inv.source
+    this.slots = Array.from({ length: 9 }, (_, i) => inv.slots?.[i] ?? null)
+    this.hotbarTag.hidden = inv.source !== 'demo'
+    this.hotbar.title = inv.source === 'demo' ? '离线演示物品（非真实服务器背包）' : '服务器背包（快捷栏 36-44）'
+    this.renderSlots()
+    this.setHotbar(inv.selected)
+  }
+
+  /** 当前选中的槽内容（没有则 null） */
+  get selectedItem(): ItemStackInfo | null {
+    return this.slots[this.selectedSlot] ?? null
+  }
+
+  private renderSlots(): void {
+    this.hotbar.innerHTML = ''
+    for (let i = 0; i < 9; i++) {
+      const item = this.slots[i]
+      const slot = EL('div', 'slot')
+      slot.dataset.index = String(i)
+      slot.style.setProperty('--i', String(i))
+      if (item) {
+        slot.title = item.count > 1 ? `${item.label} ×${item.count}` : item.label
+        if (this.slotSource === 'demo') slot.dataset.demo = '1'
+        slot.append(this.itemIcon(item, 32))
+        if (item.count > 1) slot.append(EL('span', 'slot-count', String(item.count)))
+      } else {
+        slot.title = '空槽'
+      }
+      slot.addEventListener('click', () => this.cb?.onHotbarPick?.(i))
+      this.hotbar.append(slot)
+    }
+  }
+
+  /** 槽内图标：可放置方块用图集瓦片；其它物品用文字首字，绝不伪造方块贴图 */
+  private itemIcon(item: ItemStackInfo, size: number): HTMLElement {
+    if (item.blockId !== undefined && blockDef(item.blockId).id !== 0) {
+      return tileIcon(blockDef(item.blockId).top, size, this.atlasUrl)
+    }
+    return EL('span', 'slot-glyph', item.label.slice(0, 1))
+  }
+
+  private setHeld(item: ItemStackInfo | null): void {
+    if (!item) {
+      this.held.hidden = true
+      this.held.textContent = ''
+      this.held.style.backgroundImage = 'none'
+      return
+    }
+    this.held.hidden = false
+    if (item.blockId !== undefined && blockDef(item.blockId).id !== 0) {
+      const tileIdx = tileIndex(blockDef(item.blockId).top)
+      const col = tileIdx % ATLAS_COLS
+      const row = Math.floor(tileIdx / ATLAS_COLS)
+      const S = 64
+      this.held.textContent = ''
+      this.held.style.backgroundImage = `url(${this.atlasUrl})`
+      this.held.style.backgroundSize = `${ATLAS_COLS * S}px ${ATLAS_ROWS * S}px`
+      this.held.style.backgroundPosition = `${-col * S}px ${-row * S}px`
+    } else {
+      this.held.style.backgroundImage = 'none'
+      this.held.textContent = item.label.slice(0, 1)
+    }
   }
 
   setPlayers(players: RemotePlayer[]): void {
@@ -383,14 +454,16 @@ export class Hud {
 
   private buildHotbar(): void {
     this.hotbar.innerHTML = ''
-    HOTBAR.forEach((id, i) => {
-      const def = blockDef(id)
-      const slot = EL('div', 'slot')
-      slot.style.setProperty('--i', String(i))
-      slot.title = def.label
-      slot.append(tileIcon(def.top, 32, this.atlasUrl))
-      this.hotbar.append(slot)
-    })
+    // 初始不放任何物品：真实数据到达前快捷栏就是空的（由 setInventory 填充）
+    this.renderSlots()
+    this.setHotbar(0)
+  }
+
+  /** 新会话开始：丢弃上一局的背包，等服务器重新下发 */
+  resetInventory(): void {
+    this.slots = new Array(9).fill(null)
+    this.hotbarTag.hidden = true
+    this.renderSlots()
     this.setHotbar(0)
   }
 

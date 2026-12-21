@@ -8,6 +8,8 @@ export type ClientMessage =
   | { type: 'block_set'; x: number; y: number; z: number; id: number }
   | { type: 'viewport'; radius: number }
   | { type: 'chunk_request'; cx: number; cz: number }
+  /** 切换快捷栏选中槽（0-8），网关转成 held_item_slot 发给上游 */
+  | { type: 'select_slot'; index: number }
   | { type: 'ping'; t: number }
 
 export type ParsedMessage = { ok: true; msg: ClientMessage } | { ok: false; error: string }
@@ -70,6 +72,10 @@ export function parseClientMessage(raw: unknown): ParsedMessage {
       if (Math.abs(m.cx) > 2000 || Math.abs(m.cz) > 2000) return { ok: false, error: 'chunk_out_of_range' }
       return { ok: true, msg: { type: 'chunk_request', cx: m.cx, cz: m.cz } }
     }
+    case 'select_slot': {
+      if (!int(m.index) || m.index < 0 || m.index > 8) return { ok: false, error: 'bad_slot' }
+      return { ok: true, msg: { type: 'select_slot', index: m.index } }
+    }
     case 'ping': {
       if (!num(m.t)) return { ok: false, error: 'bad_ping' }
       return { ok: true, msg: { type: 'ping', t: m.t } }
@@ -91,8 +97,20 @@ export type ServerMessage =
   | { type: 'teleport'; x: number; y: number; z: number; yaw: number; pitch: number }
   | { type: 'health'; health: number; food: number; saturation: number }
   | { type: 'gamemode'; mode: number }
+  /** 快捷栏（真实背包 36-44 槽）。live: 完全来自服务器下发；demo: 演示物品，前端必须显式标注 */
+  | { type: 'inventory'; source: 'live' | 'demo'; selected: number; slots: InventorySlot[] }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong'; t: number }
+
+/** 单个快捷栏槽；null 表示该槽为空（服务器没给物品就是空手，网关绝不填充） */
+export type InventorySlot = {
+  id: number
+  name: string
+  label: string
+  count: number
+  /** 可放置方块对应的前端调色板 id；非方块无此字段 */
+  blockId?: number
+} | null
 
 export interface PlayerState { id: string; name: string; x: number; y: number; z: number; yaw: number; pitch: number }
 export interface RemotePlayer extends PlayerState { bot?: boolean }

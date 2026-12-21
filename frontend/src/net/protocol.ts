@@ -24,7 +24,18 @@ export type ClientMessage =
   | { type: 'block_set'; x: number; y: number; z: number; id: number }
   | { type: 'viewport'; radius: number }
   | { type: 'chunk_request'; cx: number; cz: number }
+  | { type: 'select_slot'; index: number }
   | { type: 'ping'; t: number }
+
+/** 快捷栏槽：完全来自服务器背包数据（window_items / set_slot）；null = 空槽 */
+export interface ItemStackInfo {
+  id: number
+  name: string
+  label: string
+  count: number
+  /** 可放置方块的前端调色板 id；非方块物品没有该字段 */
+  blockId?: number
+}
 
 export type ServerMessage =
   | {
@@ -55,6 +66,7 @@ export type ServerMessage =
   | { type: 'teleport'; x: number; y: number; z: number; yaw: number; pitch: number }
   | { type: 'health'; health: number; food: number; saturation: number }
   | { type: 'gamemode'; mode: number }
+  | { type: 'inventory'; source: 'live' | 'demo'; selected: number; slots: (ItemStackInfo | null)[] }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong'; t: number }
 

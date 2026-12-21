@@ -89,5 +89,3 @@ export function shouldCull(selfId: number, neighborId: number): boolean {
   if (selfId === WATER && neighborId !== WATER && neighborId !== AIR && blockDef(neighborId).cutout) return true
   return false
 }
-
-export const HOTBAR: number[] = [3, 2, 1, 10, 8, 9, 6, 4, 15]

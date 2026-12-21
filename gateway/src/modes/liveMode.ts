@@ -6,7 +6,17 @@ import type { Client } from 'minecraft-protocol'
 import { SEA_LEVEL, CHUNK_SIZE, WORLD_HEIGHT, BLOCK_NAMES } from '../world/blocks.js'
 import { rleEncode, u8ToBase64 } from '../world/world.js'
 import { blocksToVoxels, type ChunkLike } from '../world/liveChunk.js'
-import type { ClientMessage, PlayerState, RemotePlayer, ServerMessage } from '../protocol/messages.js'
+import { createItemCodec, type ItemCodec, type ItemStack } from '../world/items.js'
+import {
+  containerSlotToHotbar,
+  emptyHotbar,
+  hotbarFromContainerItems,
+  normalizeSelectedSlot,
+  playerSlotToHotbar,
+  setHotbarSlot,
+  toInventorySlots,
+} from '../world/hotbar.js'
+import type { ClientMessage, PlayerState, RemotePlayer, ServerMessage, InventorySlot } from '../protocol/messages.js'
 import type { SessionSink } from './offlineMode.js'
 
 const require = createRequire(import.meta.url)
@@ -38,6 +48,10 @@ interface LiveSession {
   /** 会话已彻底关闭，不再重连 */
   closed: boolean
   timer: NodeJS.Timeout | null
+  /** 快捷栏 9 格：完全来自服务器下发的背包数据，空槽为 null */
+  hotbar: (ItemStack | null)[]
+  /** 服务器当前选中的快捷栏槽 0-8 */
+  selectedSlot: number
 }
 
 export interface LiveModeOptions {
@@ -67,11 +81,13 @@ export class LiveMode {
   private readonly opts: LiveModeOptions
   private readonly Chunk: new (o: { minY: number; worldHeight: number }) => ChunkLike
   private readonly ChatMessage: new (m: unknown) => { toString(): string }
+  private readonly items: ItemCodec
 
   constructor(opts: LiveModeOptions) {
     this.opts = opts
     this.Chunk = prismarineChunk(opts.version)
     this.ChatMessage = prismarineChat(opts.version)
+    this.items = createItemCodec(opts.version)
   }
 
   get size(): number {
@@ -94,7 +110,8 @@ export class LiveMode {
       id, name, sink, client: null as unknown as Client, state, viewRadius,
       known: new Set(), queue: [], draining: false,
       lastMoveAt: 0, lastChatAt: 0,
-      ready: false, retriesLeft: this.opts.maxRetries ?? 2, closed: false, timer: null,
+      ready: false, retriesLeft: this.opts.maxRetries ?? 4, closed: false, timer: null,
+      hotbar: emptyHotbar(), selectedSlot: 0,
     }
     this.sessions.set(id, s)
     this.connect(s)
@@ -145,7 +162,45 @@ export class LiveMode {
         notice: LIVE_NOTICE,
       })
       s.sink.send({ type: 'players', players: [] })
+      // 登录成功后先声明「背包尚未同步」：9 格全空，前端据此显示空手，绝不使用任何本地默认物品
+      s.sink.send({ type: 'inventory', source: 'live', selected: s.selectedSlot, slots: this.slotsOf(s) })
       s.retriesLeft = 0
+    })
+
+    // 整个背包同步（window_items）：windowId=0 是玩家背包，容器槽 36..44 即快捷栏
+    client.on('window_items', (p: { windowId?: number; items?: unknown[] }) => {
+      if (s.client !== client || s.closed) return
+      if ((p.windowId ?? 0) !== 0) return
+      s.hotbar = hotbarFromContainerItems(p.items, (slot) => this.items.decode(slot as never))
+      this.sendInventory(s)
+    })
+
+    // 单槽更新（set_slot）：只关心玩家背包里的快捷栏区间（容器槽 36..44）
+    client.on('set_slot', (p: { windowId?: number; slot?: number; item?: unknown }) => {
+      if (s.client !== client || s.closed) return
+      if ((p.windowId ?? 0) !== 0) return
+      const index = containerSlotToHotbar(p.slot ?? -1)
+      if (index === null) return
+      setHotbarSlot(s.hotbar, index, this.items.decode(p.item as never))
+      this.sendInventory(s)
+    })
+
+    // 玩家背包索引更新（set_player_inventory，1.21.2+ 单槽同步用）：0..8 即快捷栏
+    client.on('set_player_inventory', (p: { slotId?: number; contents?: unknown }) => {
+      if (s.client !== client || s.closed) return
+      const index = playerSlotToHotbar(p.slotId ?? -1)
+      if (index === null) return
+      setHotbarSlot(s.hotbar, index, this.items.decode(p.contents as never))
+      this.sendInventory(s)
+    })
+
+    // 服务器切换玩家手持槽（例如被其它系统改写），同步给前端
+    client.on('held_item_slot', (p: { slot?: number }) => {
+      if (s.client !== client || s.closed) return
+      const slot = normalizeSelectedSlot(p.slot)
+      if (slot === null) return
+      s.selectedSlot = slot
+      this.sendInventory(s)
     })
 
     client.on('map_chunk', (packet: { x: number; z: number; chunkData: Buffer }) => {
@@ -332,6 +387,17 @@ export class LiveMode {
         s.viewRadius = msg.radius
         break
       }
+      case 'select_slot': {
+        s.selectedSlot = msg.index
+        // 让服务器知道玩家手持哪个槽（否则放置方块/交互会与视觉不一致）
+        try {
+          s.client.write('held_item_slot', { slotId: msg.index })
+        } catch {
+          /* 上游已断开：忽略，重连后会重新同步 */
+        }
+        this.sendInventory(s)
+        break
+      }
       case 'chunk_request': {
         // 真实服务器模式的区块由上游推送，网关只做转换转发；
         // 无法向 MC 服务端按需索要单个区块，因此只提示而不伪造数据。
@@ -343,6 +409,15 @@ export class LiveMode {
       default:
         break
     }
+  }
+
+  /** 把会话的快捷栏拼成下发给前端的 slots 数组（空槽为 null） */
+  private slotsOf(s: LiveSession): InventorySlot[] {
+    return toInventorySlots(s.hotbar)
+  }
+
+  private sendInventory(s: LiveSession): void {
+    s.sink.send({ type: 'inventory', source: 'live', selected: s.selectedSlot, slots: this.slotsOf(s) })
   }
 
   /**

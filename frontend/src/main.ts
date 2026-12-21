@@ -7,7 +7,7 @@ import { GatewayClient, type ConnectionStatus } from './net/client'
 import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
 import { Controls, type RayHit } from './input/controls'
 import { Hud } from './hud/hud'
-import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER, HOTBAR, blockDef } from './world/blocks'
+import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER } from './world/blocks'
 import { decodeChunkPayload, chunkKey } from './world/chunk'
 
 const canvas = document.getElementById('viewport') as HTMLCanvasElement | null
@@ -34,7 +34,6 @@ let mode: GatewayMode = 'offline' // 由 welcome 决定，仅用于界面标注
 let chunkBaseY = 0
 let worldReady = false
 let renderRadius = 3
-let hotbarIndex = 0
 let localHealth = 20
 let localFood = 20
 let lastMoveSentAt = 0
@@ -152,7 +151,8 @@ function onServerMessage(msg: ServerMessage): void {
       spawnPoint = { x: msg.player.x, y: msg.player.y, z: msg.player.z }
       controls?.setPose(msg.player.x, msg.player.y, msg.player.z, msg.player.yaw, msg.player.pitch)
       hud.setNotice(msg.notice, msg.motd, msg.mode)
-      hud.setHotbar(hotbarIndex)
+      // 新会话：先清空快捷栏，等网关下发 inventory（live 服务器不给就是空手）
+      hud.resetInventory()
       hud.setHealth(localHealth, localFood)
       hud.setConnection(
         `已连接 ${msg.version}`,
@@ -230,6 +230,11 @@ function onServerMessage(msg: ServerMessage): void {
       hud.setHealth(msg.health, msg.food)
       break
     }
+    case 'inventory': {
+      // 快捷栏唯一数据来源：服务器背包（live）或演示世界（demo），绝无本地兜底物品
+      hud.setInventory(msg)
+      break
+    }
     case 'error': {
       hud.toast(`网关提示：${msg.message}`)
       break
@@ -256,13 +261,19 @@ function setupControls(): Controls {
     },
     onPlace: (x, y, z) => {
       if (!client?.isOpen) return
-      const id = HOTBAR[hotbarIndex] ?? HOTBAR[0]
+      // 只有手持真实方块物品才能放置；空手或非方块物品直接忽略（不凭空造方块）
+      const id = hud.selectedItem?.blockId
+      if (id === undefined || id === AIR) {
+        hud.toast('手上没有可放置的方块', 1200)
+        return
+      }
       client.send({ type: 'block_set', x, y, z, id })
     },
     onHotbarSelect: (index) => {
-      hotbarIndex = index
       hud.setHotbar(index)
-      hud.toast(`${blockDef(HOTBAR[index] ?? HOTBAR[0]).label}`, 1200)
+      client?.send({ type: 'select_slot', index })
+      const item = hud.selectedItem
+      hud.toast(item ? item.label : '空槽', 1200)
     },
     onToggleDebug: () => hud.toggleDebug(),
     onOpenChat: () => {
@@ -364,6 +375,10 @@ hud.setCallbacks({
       hud.setLockHint(true)
       controls?.lock()
     }
+  },
+  onHotbarPick: (index) => {
+    // 触屏/鼠标点按快捷栏：与键盘数字键、滚轮走同一路径
+    controls?.selectHotbar(index)
   },
 })
 

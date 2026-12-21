@@ -162,6 +162,11 @@ export class Controls {
     }) as EventListener)
   }
 
+  /** 快捷栏选择（键盘 1-9 / 滚轮 / 点按快捷栏共用） */
+  selectHotbar(index: number): void {
+    this.opts.onHotbarSelect(((index % 9) + 9) % 9)
+  }
+
   lock(): void {
     const { canvas } = this.opts
     const req = canvas.requestPointerLock as (() => void | Promise<void>) | undefined
