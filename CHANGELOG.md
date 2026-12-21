@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **Paper 插件重写为纯协议中继**：插件在进程内用自写 MC 协议客户端向 `127.0.0.1:<server-port>` 发起真实 TCP 登录，
+  服务端看到的是具名真实玩家（进玩家列表、受服务端权限与反作弊约束），不再是「幽灵实体」。
+  新增 `mc/McClient`、`mc/VarInt`、`mc/Nbt`、`world/ChunkCodec`、`world/PaletteMapper`；
+  `player_info` 的 `chat_session` 按 option 解析，`player_chat` 按 1.20.4 实测布局解析。
+- **快捷栏完全由服务器背包协议驱动**：前端不再硬编码新手物品，物品栏来自 `window_items` / `set_slot` /
+  `set_cursor_item`；服务器没给物品就显示空手。仅离线演示模式显示并标注「演示物品」。
+
 ### 安全
 
 - Paper 插件新增 `allow-block-edit`（默认 `false`）：浏览器会话默认只读，`block_set` 回 `error: read_only`。
@@ -12,8 +21,17 @@
 
 ### 文档
 
-- 新增 `CONTRIBUTING.md`、`CHANGELOG.md`。
-- `docs/ARCHITECTURE.md` 第 9 节新增「现状（诚实标注）」与「权限与透明度」小节。
+- 新增 `CONTRIBUTING.md`、`CHANGELOG.md`、`SECURITY.md`。
+- `docs/ARCHITECTURE.md` 第 9 节改写为纯协议中继（含实现状态与真实运行记录）。
+- README 更新：真实链路验收（Cloudflare 命名隧道 → 本机网关 → 真实 1.21.4 服务器）、
+  Paper 插件限制说明改为纯协议中继现状、快捷栏真实背包说明。
+
+### 验证
+
+- 本地真实 Paper 1.20.4 (build 499) 重启加载新 jar：`scripts/test-paper-relay.mjs` **12/12 PASS**，
+  服务端日志出现具名玩家 `joined the game` / `logged in with entity id`，日志中协议异常计数为 0。
+- 真实 1.21.4 离线模式服务器（经 Cloudflare 命名隧道）：进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置通过；
+  iPad Safari 真机可玩。
 
 ## [0.1.0] — 2026-12-19
 
@@ -31,5 +49,5 @@
 
 ### 已知限制
 
-- 真实 VPS 网关 + 自定义域名部署待用户提供凭据与 DNS。
-- Paper 插件当前为会话式中继，尚未重写为「纯协议中继」（进程内真实 TCP 登录）。
+- 自有 VPS + 自定义域名部署待用户提供凭据与 DNS（真实链路已用 Cloudflare 命名隧道验证）。
+- Paper 插件仅支持离线模式服务端（`online-mode=false`）；正版验证服请用方案 A。

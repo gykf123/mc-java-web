@@ -146,7 +146,10 @@ map $http_origin $allowed_origin {
 - ✅ Nginx / Docker compose / 两条 Actions / VPS 运维脚本。
 - ✅ Paper 插件形态中继（源码 + 可构建 jar，见第 9 节）。
 - ✅ Paper 插件**真实服务端运行时验收**：本地 Paper 1.20.4 (build 499) 加载 `McWebRelay-0.1.0.jar`，控制台打印中继端点与体验链接；WS 集成测试 12/12 PASS，前端（Vite dev）经 `?gateway=ws://127.0.0.1:8081` 直连插件完成 进入世界 → 移动 → 挖掘 → 放置 → 聊天（`PAPER-FRONTEND-PASS`，截图 `.cache/paper-test/frontend.png`）。
-- ⏳ 待用户提供：VPS 凭据、域名、DNS 接入、目标 MC 服务器 → 真实 VPS 网关连接分支暂停。
+- ✅ Paper 插件**纯协议中继**：插件进程内真实 TCP 登录，服务端日志出现具名玩家 `joined the game` / `logged in with entity id`；重跑 `scripts/test-paper-relay.mjs` 12/12 PASS，日志协议异常计数 0。
+- ✅ **真实服务器链路验收**：Cloudflare 命名隧道 `wss://<tunnel-host>/ws` → 本机 Node 网关 3001 → 真实 1.21.4 离线模式服务器（protocol 769），进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置均通过；iPad Safari 真机可玩。
+- ✅ 快捷栏完全由服务器背包协议驱动（`window_items` / `set_slot` / `set_cursor_item`），无硬编码物品。
+- ⏳ 待用户提供：自有 VPS 凭据、域名与 DNS 接入 → `mc.<domain>` / `api.<domain>` 部署分支暂停（真实链路已用免费隧道验证）。
 - ⏳ 待观测：插件对真实 Paper 服务端 TPS 的影响（仅本地 1 会话、view-distance=4 下验证，未做多会话压测）。
 
 ---
@@ -161,8 +164,9 @@ map $http_origin $allowed_origin {
 
 安全默认不变：`allow-block-edit: false`（浏览器会话默认只读），Origin 精确白名单、令牌桶限速、会话上限全部保留。
 
-> **实现状态**：源码正在从上一版「会话式中继 + 主线程读区块」重写为本节描述的纯协议中继；
-> 重写完成后 §9.7 会更新为真实运行记录。在此之前，下文描述的是目标实现而非既成事实。
+> **实现状态（已完成）**：纯协议中继已实现并在本地真实 Paper 1.20.4 (build 499) 上验证通过
+> （`scripts/test-paper-relay.mjs` 12/12 PASS，`frontend/e2e/paper-frontend.mjs` PASS，服务端日志无协议异常）。
+> 下文描述的是已落地的实现；验证记录见 §9.7。
 
 架构：
 
@@ -271,8 +275,10 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 - 需要服务端能接受额外监听端口（`port`）；若托管商只给单端口，需要把中继端口反向代理到同一 443 的不同路径（当前 Nginx 配置按独立端口/域名，需按部署环境调整）。
 - 运行时验证已在本地真实 Paper 1.20.4 (build 499) 完成（离线模式 `online-mode=false`、`port=25599`、`view-distance=4`、`plugins/McWebRelay-0.1.0.jar`）：
   - 控制台启动日志打印中继 WebSocket 端点与醒目的「在线体验链接」；
+  - 纯协议中继：插件在进程内向 `127.0.0.1:25599` 发起真实 TCP 登录，服务端日志出现该具名玩家进服记录（不再是「幽灵实体」）；
   - `scripts/test-paper-relay.mjs` 连 `ws://127.0.0.1:8081`：Origin 拒绝、握手、`welcome.mode=paper`、真实区块流（11 块）、`move` 广播与越界拒绝、聊天经 Paper 广播回环、未 `hello` 返回 `not_ready`、`block_set` 越界返回 `block_out_of_range` —— **12/12 PASS**；
-  - `frontend/e2e/paper-frontend.mjs`（Chromium + SwiftShader，`?gateway=ws://127.0.0.1:8081`）：`mode=paper`、≥11 区块、挖掘后目标方块 `afterBreak=0`、放置后 `afterPlace=3`、聊天可见、零 pageerror —— **PAPER-FRONTEND-PASS**。
-- 未验证项：多会话并发下插件对服务端 TPS 的影响、真实公网 TLS 反代（需域名/VPS）。
+  - `frontend/e2e/paper-frontend.mjs`（Chromium + SwiftShader，`?gateway=ws://127.0.0.1:8081`）：`mode=paper`、≥11 区块、挖掘后目标方块 `afterBreak=0`、放置后 `afterPlace=3`、聊天可见、零 pageerror —— **PAPER-FRONTEND-PASS**；
+  - 服务端 `logs/latest.log` 中「协议异常 / 未知 NBT / 解析失败」计数为 0。
+- 未验证项：多会话并发下插件对服务端 TPS 的影响、真实公网 TLS 反代（需域名/VPS）、`online-mode=true` 服务端（离线登录会被拒，插件会明确报错并提示改用方案 A）。
 - 测试资源说明：本地 Paper 服务端为临时验证实例（`online-mode=false`，`view-distance=4`），验收后已停止；未对真实玩家服务器做破坏性测试。
 

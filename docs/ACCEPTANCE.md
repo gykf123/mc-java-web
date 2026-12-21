@@ -12,13 +12,13 @@
 
 | # | 标准 | 状态 | 证据 / 说明 |
 |---|---|---|---|
-| 1 | VPS 出站可达前提下，能连真实 MC Java 1.20.x 并进入世界；否则离线演示模式完整可用且显著标注 | 🟡 | 离线演示模式完整可用（E2E 17/17 通过，页面标注「非真实服务器连接」）。真实连接代码已就绪（`gateway/src/modes/liveMode.ts`），**待 VPS + AuthMe 账号** |
+| 1 | VPS 出站可达前提下，能连真实 MC Java 1.20.x 并进入世界；否则离线演示模式完整可用且显著标注 | ✅ | 离线演示模式完整可用（E2E 17/17）。**真实链路已验收**：Cloudflare 命名隧道 `wss://<tunnel-host>/ws` → 本机 Node 网关 → 真实 1.21.4 离线模式服务器，进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置均通过，iPad Safari 真机可玩。自有 VPS + 自定义域名部署仍 ⏳ 待用户提供 |
 | 2 | 可移动、看向、挖掘/放置方块、聊天、看到其他实体 | ✅ | E2E：W 前进 2.79 格、重力落地、射线命中 (8,72,11)、破坏/放置同步、T 聊天回环；离线世界有 1 个机器人实体（盒子人 + 名牌） |
 | 3 | 1080p 平均 FPS ≥60，无明显内存泄漏，VPS 资源占用有数据 | 🟡 | 1080p 60.0 FPS（软件光栅，下限参考）；JS 堆 60MB 稳定；网关 RSS 峰值 100.9MB。**VPS 资源待补** |
 | 4 | 视觉复刻清单完成度 ≥80%，未完成项有说明 | ✅ | 见 `docs/REPLICATION.md`：加权完成度 **84%**，未完成项均标注原因 |
 | 5 | 前端经 GitHub Pages 绑定 `mc.<domain>` 可访问；网关 `wss://api.<domain>`；跨域仅白名单；README 含架构/DNS/部署 | 🟡 | Pages 流水线已成功发布（默认 `github.io` 地址）；自定义域待 DNS。WSS/Nginx/证书配置与脚本全部就绪，**待 VPS + 域名** |
 | 6 | 仓库零密钥，两条 Actions 流水线均为绿色 | ✅ | 仓库无密钥（`.env` 已忽略，扫描无命中）；Pages 流水线 success；Gateway 流水线 success（preflight 检测到无 Secrets，按设计跳过部署并输出 warning） |
-| 7 | **Paper 插件形态中继**：jar 放入 `plugins/` 即部署；控制台打印在线体验链接；构建/安装/配置写入 README | ✅ | 本地真实 Paper 1.20.4 (build 499) 加载 `McWebRelay-0.1.0.jar`，控制台打印中继端点与体验链接；`scripts/test-paper-relay.mjs` 12/12 PASS；`frontend/e2e/paper-frontend.mjs` 进入世界→移动→挖掘→放置→聊天 PASS（临时实例，验收后已停止）。多会话 TPS 影响未测 |
+| 7 | **Paper 插件形态中继**：jar 放入 `plugins/` 即部署；控制台打印在线体验链接；构建/安装/配置写入 README | ✅ | 本地真实 Paper 1.20.4 (build 499) 加载 `McWebRelay-0.1.0.jar`，控制台打印中继端点与体验链接；**纯协议中继**：插件进程内真实 TCP 登录，服务端日志出现具名玩家 `joined the game` / `logged in with entity id`；`scripts/test-paper-relay.mjs` 12/12 PASS；`frontend/e2e/paper-frontend.mjs` 进入世界→移动→挖掘→放置→聊天 PASS（临时实例，验收后已停止）。多会话 TPS 影响未测 |
 
 ---
 
@@ -33,7 +33,7 @@
 | 令牌桶限速 + 最大会话数 + 单帧上限 | ✅ | `gateway/test/security.test.ts` / `gateway.integration.test.ts` |
 | `/healthz` 健康检查 | ✅ | E2E 第 1 项 |
 | 离线演示：内置世界 + 本地机器人 | ✅ | `gateway/src/modes/offlineMode.ts` + `demoBot.ts`，E2E 验证 |
-| 真实服务器 live 模式（TCP + 加密 + 压缩 + 区块解码） | ⏳ | 代码完整（309 行），**无可用 VPS 与 AuthMe 账号**，未端到端验证 |
+| 真实服务器 live 模式（TCP + 加密 + 压缩 + 区块解码） | ✅ | `gateway/src/modes/liveMode.ts`；经 Cloudflare 命名隧道连真实 1.21.4 服务器（protocol 769）进服成功，聊天/移动/挖掘放置均验证；服务器空闲休眠时需 `MC_CONNECT_TIMEOUT_MS=60000` |
 | 断线重连 | 🟡 | 前端有「重新连接」按钮与状态机；**自动重连未实现**（见 3 节） |
 | 版本兼容提示（不支持版本明确提示） | 🟡 | 网关 `MC_VERSION` 默认 1.20.4，版本不匹配时 `minecraft-protocol` 报错并回传 `error` 消息；**版本矩阵实测待真实服务器** |
 
@@ -50,7 +50,7 @@
 | 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
 | F3 调试面板 | ✅ | E2E |
 | Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；**未接入按键**（见 3 节） |
-| HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css` |
+| HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css`；**快捷栏完全由服务器背包协议驱动**（`window_items` / `set_slot` / `set_cursor_item`），服务器没给物品就显示空手；仅离线演示模式显示并标注「演示物品」 |
 | 其他玩家实体 + 名牌 | ✅ | 离线机器人；live 模式解析 `player_info`/`named_entity_spawn` |
 | 天空 / 雾 / 水下效果 | ✅ | 渐变天空球、`Fog` 视距联动、水下雾 2~24 |
 
@@ -79,7 +79,7 @@
 | 第一人称手臂 / 挥动动画 / 破坏裂纹 / 粒子 | ❌ | 未实现；`held` 仅显示快捷栏物品图标 |
 | 音效 | ❌ | 仓库零二进制资源约束下未引入音频 |
 | 内置 Minecraft 像素字体 | ❌ | 使用本地字体 fallback（`--font-pixel`），非官方字体文件 |
-| 真实服务器多人同步验收 | ⏳ | 需 VPS + 测试账号 |
+| 真实服务器多人同步验收 | ⏳ | 单人进服已验证；多玩家同屏同步需第二个真实客户端或第二会话，未测 |
 | VPS 上 32 并发压测 | ⏳ | 需 VPS |
 
 ---
@@ -110,6 +110,14 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
 node scripts/test-paper-relay.mjs                → 12/12 PASS（Origin 拒绝/握手/welcome.mode=paper/真实区块/移动与越界/聊天回环/not_ready/block_out_of_range）
 node frontend/e2e/paper-frontend.mjs             → PAPER-FRONTEND-PASS（mode=paper, chunks=11, afterBreak=0, afterPlace=3, chatVisible=true, 零 pageerror）
                         → 截图 .cache/paper-test/frontend.png
+
+# 纯协议中继（重写后重跑，Paper 1.20.4 build 499 重启加载新 jar）
+timeout 150 node scripts/test-paper-relay.mjs     → 12/12 PASS
+  .cache/paper-test/logs/latest.log 中「协议异常|未知 NBT|解析失败」计数 = 0
+  服务端日志：WebTester joined the game / WebTester[/127.0.0.1:52092] logged in with entity id 141
+
+# 真实服务器链路（Cloudflare 命名隧道 → 本机网关 3001 → 真实 1.21.4 服务器）
+  进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置 均通过；iPad Safari 真机可玩
 ```
 
 原始输出：`.cache/fe-test.log`、`.cache/gw-test.log`、`.cache/e2e/`、`.cache/bench/bench.json`。
@@ -120,8 +128,8 @@ node frontend/e2e/paper-frontend.mjs             → PAPER-FRONTEND-PASS（mode=
 
 | 需要的东西 | 解锁的验收项 |
 |---|---|
-| VPS（IP + SSH 凭据） | 标准 1 的真实连接、标准 3 的 VPS 资源、标准 5 的 WSS、防火墙验收、32 并发压测 |
+| VPS（IP + SSH 凭据） | 标准 3 的 VPS 资源、标准 5 的 `api.<domain>` WSS、防火墙验收、32 并发压测 |
 | 域名 + DNS 控制权 | 标准 5 的 `mc.<domain>` / `api.<domain>`、Pages 自定义域、certbot 证书 |
-| 测试服务器 AuthMe 账号（或允许 `/register`） | 真实服务器登录 → 移动 → 挖方块 → 聊天全链路 |
 | 长时间/多会话的 Paper 环境 | 插件对 TPS/内存的影响（目前仅 1 会话、view-distance=4 实测） |
 | 域名 + VPS（带 TLS 终止） | 插件公网 WSS 反代（`public-host`/`public-port` 配置的真实生效验证） |
+| 第二个真实客户端 | 真实服务器多人同屏同步验收 |
