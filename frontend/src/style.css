@@ -616,3 +616,124 @@ body {
     font-size: 22px;
   }
 }
+
+/* ---------- 触屏控制层（pointer: coarse 或 ?touch=1） ---------- */
+.touch-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 右侧滑动转视角区：底部留出快捷栏与按钮的高度，避免挡住点选 */
+.touch-look {
+  position: absolute;
+  inset: 0 0 130px 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-stick {
+  position: absolute;
+  left: 20px;
+  bottom: 24px;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.25);
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.touch-btn {
+  position: absolute;
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-family: var(--font-pixel);
+  font-size: 20px;
+  line-height: 1;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.3);
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.touch-btn.active {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.touch-jump {
+  right: 20px;
+  bottom: 96px;
+}
+
+.touch-sneak {
+  right: 96px;
+  bottom: 24px;
+}
+
+.touch-chat {
+  right: 20px;
+  bottom: 24px;
+}
+
+/* 聊天输入框打开时隐藏摇杆，避免与输入框重叠 */
+.touch-layer.chat-open .touch-stick {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 横屏矮屏：缩小控件，避免遮挡视野 */
+@media (max-height: 420px) {
+  .touch-stick {
+    width: 96px;
+    height: 96px;
+    left: 12px;
+    bottom: 12px;
+  }
+  .touch-knob {
+    width: 42px;
+    height: 42px;
+  }
+  .touch-btn {
+    width: 52px;
+    height: 52px;
+    font-size: 16px;
+  }
+  .touch-jump {
+    right: 12px;
+    bottom: 72px;
+  }
+  .touch-sneak {
+    right: 72px;
+    bottom: 12px;
+  }
+  .touch-chat {
+    right: 12px;
+    bottom: 12px;
+  }
+  .touch-look {
+    inset: 0 0 100px 0;
+  }
+}

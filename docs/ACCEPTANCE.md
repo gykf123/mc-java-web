@@ -46,6 +46,7 @@
 | 卸载区块释放 GPU 资源 | ✅ | `Renderer.removeChunk()` 逐个 dispose；代码审查 |
 | WASD / 空格跳 / Shift 潜行 / Ctrl·R 疾跑 | ✅ | `frontend/tests/controls.test.ts`（13 项）+ E2E |
 | 鼠标锁定 + 灵敏度 + 滚轮/数字键切栏 | ✅ | 同上 |
+| 触屏适配（虚拟摇杆 / 滑动视角 / 点按挖·长按放 / 跳·潜·聊按钮 / 快捷栏点选） | ✅ | `frontend/src/input/touch.ts` + `tests/touch.test.ts`（12 项）+ `e2e/touch.mjs` 15/15 PASS（CDP 真实 touch 事件）；iPad Safari 真机待复测 |
 | 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E |
 | 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
 | F3 调试面板 | ✅ | E2E |
@@ -118,6 +119,11 @@ timeout 150 node scripts/test-paper-relay.mjs     → 12/12 PASS
 
 # 真实服务器链路（Cloudflare 命名隧道 → 本机网关 3001 → 真实 1.21.4 服务器）
   进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置 均通过；iPad Safari 真机可玩
+
+# 触屏端到端（Chromium hasTouch + CDP Input.dispatchTouchEvent，offline 网关 3002 + vite 5174）
+cd frontend && npm run e2e:touch                   → 15/15 PASS
+  摇杆前进 2.86 格 / 松开停止 0.38 格 / 滑动转视角 25.0° / 点按挖掘 / 长按放置草方块 / 跳跃 0.92 格 / 聊天按钮 / 零 pageerror
+  截图 .cache/e2e/touch.png
 ```
 
 原始输出：`.cache/fe-test.log`、`.cache/gw-test.log`、`.cache/e2e/`、`.cache/bench/bench.json`。

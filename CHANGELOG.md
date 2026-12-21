@@ -7,6 +7,11 @@
 
 ### 新增
 
+- **触屏适配（iPad / 平板）**：`pointer: coarse` 自动启用（或 `?touch=1` 强制）。
+  左侧虚拟摇杆移动（保留模拟幅度）、右侧滑动转视角、点按挖掘 / 长按（320ms）放置、
+  跳 / 潜（点按切换）/ 聊按钮、点选快捷栏；聊天框打开时隐藏摇杆并屏蔽触屏输入。
+  新增 `frontend/src/input/touch.ts`、`frontend/tests/touch.test.ts`（12 项）、
+  `frontend/e2e/touch.mjs`（CDP 真实 touch 事件，15 项）。
 - **Paper 插件重写为纯协议中继**：插件在进程内用自写 MC 协议客户端向 `127.0.0.1:<server-port>` 发起真实 TCP 登录，
   服务端看到的是具名真实玩家（进玩家列表、受服务端权限与反作弊约束），不再是「幽灵实体」。
   新增 `mc/McClient`、`mc/VarInt`、`mc/Nbt`、`world/ChunkCodec`、`world/PaletteMapper`；
@@ -32,6 +37,8 @@
   服务端日志出现具名玩家 `joined the game` / `logged in with entity id`，日志中协议异常计数为 0。
 - 真实 1.21.4 离线模式服务器（经 Cloudflare 命名隧道）：进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置通过；
   iPad Safari 真机可玩。
+- 触屏 E2E（`npm run e2e:touch`，Chromium `hasTouch` + CDP `Input.dispatchTouchEvent`）：**15/15 PASS**
+  （摇杆前进 2.86 格 / 松开停止 / 滑动转视角 25° / 点按挖掘 / 长按放置 / 跳跃 0.92 格 / 聊天按钮 / 零 pageerror）。
 
 ## [0.1.0] — 2026-12-19
 

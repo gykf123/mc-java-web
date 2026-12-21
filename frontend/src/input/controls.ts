@@ -67,6 +67,10 @@ export class Controls {
   private vz = 0
   private locked = false
   private sprinting = false
+  /** 触屏模式：不依赖指针锁定，输入来自虚拟摇杆/滑动/按钮 */
+  private touchMode = false
+  private touchFwd = 0
+  private touchStrafe = 0
   private lastBreakAt = 0
   private lastPlaceAt = 0
   private lastTargetKey = ''
@@ -104,6 +108,8 @@ export class Controls {
     }) as EventListener)
 
     this.on(canvas, 'mousedown', ((ev: MouseEvent) => {
+      // 触屏模式下鼠标事件不参与（交互由 TouchControls 驱动）
+      if (this.touchMode) return
       // 未锁定指针时，第一次左键点击视为「进入游戏」，与原版一致
       if (!this.locked) {
         if (ev.button === 0 && (this.opts.canLock?.() ?? true)) {
@@ -180,7 +186,45 @@ export class Controls {
   }
 
   get isLocked(): boolean {
-    return this.locked
+    return this.locked || this.touchMode
+  }
+
+  get isTouchMode(): boolean {
+    return this.touchMode
+  }
+
+  /** 切换触屏模式：开启后不再请求指针锁定，输入改由虚拟摇杆/滑动提供 */
+  setTouchMode(on: boolean): void {
+    if (this.touchMode === on) return
+    this.touchMode = on
+    this.touchFwd = 0
+    this.touchStrafe = 0
+    if (on) {
+      this.keys.clear()
+      this.sprinting = false
+      this.opts.onSprintChange?.(false)
+      this.unlock()
+    }
+    this.opts.onLockChange(this.isLocked)
+  }
+
+  /** 虚拟摇杆输入：fwd 前为正、strafe 右为正，范围 [-1,1]，与键盘输入叠加 */
+  setTouchMove(fwd: number, strafe: number): void {
+    this.touchFwd = clamp(fwd, -1, 1)
+    this.touchStrafe = clamp(strafe, -1, 1)
+  }
+
+  /** 触屏滑动转视角：dx/dy 为屏幕像素位移（向右/向下为正） */
+  addLook(dxPx: number, dyPx: number, sensitivity = 0.25): void {
+    if (dxPx === 0 && dyPx === 0) return
+    this.pose.yaw = wrapDeg(this.pose.yaw + dxPx * sensitivity)
+    this.pose.pitch = clamp(this.pose.pitch + dyPx * sensitivity, -89.9, 89.9)
+  }
+
+  /** 虚拟按键（跳跃/潜行）：复用键盘按键集合，物理与键盘完全一致 */
+  setVirtualKey(code: string, down: boolean): void {
+    if (down) this.keys.add(code)
+    else this.keys.delete(code)
   }
 
   get isSprinting(): boolean {
@@ -199,8 +243,15 @@ export class Controls {
   update(dt: number): void {
     if (this.disposed) return
     const p = this.pose
-    const fwd = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0)
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0)
+    // 键盘（-1/0/1）与虚拟摇杆（模拟量）叠加，总幅度限制在 1 以内
+    let fwd = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) + this.touchFwd
+    let strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + this.touchStrafe
+    const rawLen = Math.hypot(fwd, strafe)
+    const inputMag = Math.min(1, rawLen)
+    if (rawLen > 1e-4) {
+      fwd /= rawLen
+      strafe /= rawLen
+    }
     const sneak = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     const wantSprint = (this.keys.has('ControlLeft') || this.keys.has('KeyR')) && fwd > 0 && !sneak
     if (wantSprint !== this.sprinting) {
@@ -216,8 +267,9 @@ export class Controls {
     let mz = cosY * fwd - sinY * strafe
     const len = Math.hypot(mx, mz)
     if (len > 1e-4) {
-      mx /= len
-      mz /= len
+      // 归一化方向后乘回输入幅度：摇杆半推 = 半速，键盘满推 = 满速
+      mx = (mx / len) * inputMag
+      mz = (mz / len) * inputMag
     }
 
     const speed = sneak ? SNEAK_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED

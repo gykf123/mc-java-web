@@ -6,6 +6,7 @@ import type { WorkerIn, WorkerOut } from './render/mesher.worker'
 import { GatewayClient, type ConnectionStatus } from './net/client'
 import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
 import { Controls, type RayHit } from './input/controls'
+import { TouchControls, isTouchDevice } from './input/touch'
 import { Hud } from './hud/hud'
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER } from './world/blocks'
 import { decodeChunkPayload, chunkKey } from './world/chunk'
@@ -27,6 +28,7 @@ const remotePlayers = new Map<string, PlayerState>()
 
 let client: GatewayClient | null = null
 let controls: Controls | null = null
+let touch: TouchControls | null = null
 let worker: Worker | null = null
 
 let mode: GatewayMode = 'offline' // 由 welcome 决定，仅用于界面标注
@@ -160,7 +162,8 @@ function onServerMessage(msg: ServerMessage): void {
         msg.mode === 'offline' ? '离线演示' : msg.mode === 'paper' ? 'Paper 插件中继' : '真实服务器',
       )
       hud.hideOverlay()
-      hud.setLockHint(true)
+      // 触屏模式没有指针锁定，不提示「点击画面进入游戏」
+      hud.setLockHint(!controls?.isTouchMode)
       if (msg.mode === 'offline') {
         hud.toast('离线演示世界（非真实服务器连接）')
       } else if (msg.mode === 'paper') {
@@ -279,11 +282,12 @@ function setupControls(): Controls {
     onOpenChat: () => {
       if (!worldReady) return
       c.unlock()
+      touch?.reset()
       hud.openChat()
     },
     onLockChange: (locked) => {
       if (!worldReady) return
-      hud.setLockHint(!locked && !hud.isChatOpen)
+      hud.setLockHint(!locked && !hud.isChatOpen && !c.isTouchMode)
     },
     onTargetChange: (hit: RayHit | null) => {
       renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
@@ -319,7 +323,7 @@ function handleStatus(status: ConnectionStatus, detail?: string): void {
     hud.setConnection(status === 'connecting' ? '连接中' : '重连中', 'connecting', detail)
     if (worldReady) {
       // 断线时不卸载世界，仅提示；由重新 welcome 重建
-      hud.setLockHint(true)
+      hud.setLockHint(!controls?.isTouchMode)
     }
     return
   }
@@ -371,10 +375,15 @@ hud.setCallbacks({
     hud.toast('网关未连接，消息未发送')
   },
   onChatClose: () => {
-    if (worldReady) {
-      hud.setLockHint(true)
-      controls?.lock()
+    if (!worldReady) return
+    // 触屏模式无需重新锁定指针
+    if (controls?.isTouchMode) {
+      touch?.setChatOpen(false)
+      hud.setLockHint(false)
+      return
     }
+    hud.setLockHint(true)
+    controls?.lock()
   },
   onHotbarPick: (index) => {
     // 触屏/鼠标点按快捷栏：与键盘数字键、滚轮走同一路径
@@ -395,6 +404,21 @@ if (presetGateway) {
 
 const ctrl = setupControls()
 ctrl.setPose(spawnPoint.x, spawnPoint.y, spawnPoint.z)
+// 触屏设备（pointer: coarse）或 ?touch=1：启用虚拟摇杆/滑动视角/按钮
+if (isTouchDevice()) {
+  ctrl.setTouchMode(true)
+  touch = new TouchControls({
+    container: document.body,
+    controls: ctrl,
+    isActive: () => worldReady && !hud.isChatOpen,
+    onOpenChat: () => {
+      if (!worldReady) return
+      touch?.reset()
+      touch?.setChatOpen(true)
+      hud.openChat()
+    },
+  })
+}
 let lastDebugAt = 0
 
 function update(dt: number): void {
@@ -479,6 +503,8 @@ let freezeSince = 0
   get welcomeAt() { return welcomeAt },
   get spawnAt() { return spawnPoint },
   get embedded() { return controls ? controls.isEmbedded() : false },
+  get touch() { return touch },
+  get touchMode() { return controls?.isTouchMode ?? false },
 }
 
 renderer.setFogDistance(renderRadius)
@@ -488,6 +514,7 @@ renderer.start(update)
 window.addEventListener('pagehide', () => {
   teardownSession()
   controls?.dispose()
+  touch?.dispose()
   worker?.terminate()
   worker = null
   renderer.dispose()
