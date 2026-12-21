@@ -420,13 +420,17 @@ if (isTouchDevice()) {
   })
 }
 let lastDebugAt = 0
+// 每帧复用，避免在渲染循环里分配对象（GC 抖动在 iPad 上很明显）
+const beforePose = { x: 0, y: 0, z: 0 }
 
 function update(dt: number): void {
   if (firstFrameMs === null) firstFrameMs = performance.now()
   if (!worldReady) return
 
   // 1) 记录传送前位置，用来判断是否跨区块
-  const before = { x: ctrl.pose.x, y: ctrl.pose.y, z: ctrl.pose.z }
+  beforePose.x = ctrl.pose.x
+  beforePose.y = ctrl.pose.y
+  beforePose.z = ctrl.pose.z
   // 玩家所在区块尚未到达时冻结物理：否则会在无地形的世界里自由下落，区块到达后卡在方块中。
   // 最多冻结 5s，避免服务器不发该区块时永久卡住。
   const pcx = Math.floor(ctrl.pose.x / CHUNK_SIZE)
@@ -440,7 +444,7 @@ function update(dt: number): void {
   const frozen = !chunkLoaded && performance.now() - freezeSince < 5000
   if (!frozen) ctrl.update(dt)
   const p = ctrl.pose
-  if (Math.floor(before.x / CHUNK_SIZE) !== Math.floor(p.x / CHUNK_SIZE) || Math.floor(before.z / CHUNK_SIZE) !== Math.floor(p.z / CHUNK_SIZE)) {
+  if (Math.floor(beforePose.x / CHUNK_SIZE) !== Math.floor(p.x / CHUNK_SIZE) || Math.floor(beforePose.z / CHUNK_SIZE) !== Math.floor(p.z / CHUNK_SIZE)) {
     requestMissingChunks(p.x, p.z)
     pruneChunks(p.x, p.z)
   }

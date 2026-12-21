@@ -3,6 +3,7 @@
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR } from '../world/blocks'
 import { decodeChunkPayload } from '../world/chunk'
 import { meshChunk, type MeshBuffers } from './mesher'
+import { MeshQueue } from './meshQueue'
 
 export interface WorkerChunkIn {
   type: 'chunk'
@@ -66,6 +67,9 @@ function getBlock(wx: number, wy: number, wz: number): number {
   return c[(wy * CHUNK_SIZE + lx) * CHUNK_SIZE + lz]
 }
 
+// 重建请求统一走队列：去重 + 每轮 8ms 时间预算，避免一次性网格化上百个区块卡住主线程回包
+const queue = new MeshQueue({ run: emit, budgetMs: 8 })
+
 function emit(cx: number, cz: number): void {
   if (!chunks.has(key(cx, cz))) return
   const data = meshChunk(cx, cz, getBlock)
@@ -85,6 +89,7 @@ self.onmessage = (ev: MessageEvent<WorkerIn>) => {
   }
   if (msg.type === 'clear') {
     chunks.clear()
+    queue.clear()
     return
   }
   if (msg.type === 'set') {
@@ -96,12 +101,12 @@ self.onmessage = (ev: MessageEvent<WorkerIn>) => {
     const lx = msg.x - cx * CHUNK_SIZE
     const lz = msg.z - cz * CHUNK_SIZE
     c[(msg.y * CHUNK_SIZE + lx) * CHUNK_SIZE + lz] = msg.id
-    emit(cx, cz)
+    queue.push(cx, cz)
     // 位于区块边界时，邻区块的接缝面剔除结果也会变化
-    if (lx === 0) emit(cx - 1, cz)
-    if (lx === CHUNK_SIZE - 1) emit(cx + 1, cz)
-    if (lz === 0) emit(cx, cz - 1)
-    if (lz === CHUNK_SIZE - 1) emit(cx, cz + 1)
+    if (lx === 0) queue.push(cx - 1, cz)
+    if (lx === CHUNK_SIZE - 1) queue.push(cx + 1, cz)
+    if (lz === 0) queue.push(cx, cz - 1)
+    if (lz === CHUNK_SIZE - 1) queue.push(cx, cz + 1)
     return
   }
   if (msg.type !== 'chunk') return
@@ -112,10 +117,10 @@ self.onmessage = (ev: MessageEvent<WorkerIn>) => {
     return
   }
   chunks.set(key(msg.cx, msg.cz), data)
-  // 自身与四个邻区块都需重建，邻接面的剔除结果才正确
-  emit(msg.cx, msg.cz)
-  emit(msg.cx + 1, msg.cz)
-  emit(msg.cx - 1, msg.cz)
-  emit(msg.cx, msg.cz + 1)
-  emit(msg.cx, msg.cz - 1)
+  // 自身与四个邻区块都需重建，邻接面的剔除结果才正确（队列去重，重复请求只算一次）
+  queue.push(msg.cx, msg.cz)
+  queue.push(msg.cx + 1, msg.cz)
+  queue.push(msg.cx - 1, msg.cz)
+  queue.push(msg.cx, msg.cz + 1)
+  queue.push(msg.cx, msg.cz - 1)
 }

@@ -3,6 +3,7 @@
 // 图集瓦片用作方块图标（image-rendering: pixelated 保持像素风）。
 import { atlasDataURL, ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../textures/atlas'
 import { blockDef, type TileName } from '../world/blocks'
+import { isTouchDevice } from '../input/touch'
 import type { RemotePlayer, GatewayMode, ItemStackInfo, ServerMessage } from '../net/protocol'
 
 type InventoryMessage = Extract<ServerMessage, { type: 'inventory' }>
@@ -176,7 +177,8 @@ export class Hud {
     vdInput.type = 'number'
     vdInput.min = '1'
     vdInput.max = '4'
-    vdInput.value = '3'
+    // 触屏设备（iPad 等）默认视距 2：填充率与网格化压力都低很多，帧率明显更稳
+    vdInput.value = isTouchDevice() ? '2' : '3'
     vdRow.append(vdInput)
 
     form.append(userRow, gwRow, serverRow, vdRow)

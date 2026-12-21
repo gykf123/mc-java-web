@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { createAtlasTexture } from '../textures/atlas'
 import { CHUNK_SIZE, WATER } from '../world/blocks'
+import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
 
 export interface RenderStats {
@@ -66,7 +67,11 @@ export class Renderer {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    // 像素比上限：桌面 2；触屏设备（iPad Retina dpr=2）填充率压力大，降到 1.25。
+    // 可用 ?dpr=1 手动覆盖（调试/低端设备）。
+    const dprParam = Number(new URLSearchParams(window.location.search).get('dpr'))
+    const maxDpr = Number.isFinite(dprParam) && dprParam > 0 ? dprParam : isTouchDevice() ? 1.25 : 2
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr))
     this.renderer.setClearColor(SKY_HORIZON, 1)
     this.renderer.autoClear = true
 

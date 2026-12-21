@@ -13,9 +13,11 @@ const gatewayDir = resolve(repoRoot, 'gateway')
 const frontendDir = resolve(repoRoot, 'frontend')
 const shotDir = resolve(repoRoot, '.cache/e2e')
 
-const GW_PORT = 3001
-const FE_URL = 'http://127.0.0.1:5173/'
-const ORIGINS = 'http://localhost:5173,http://127.0.0.1:5173'
+// 端口可用环境变量覆盖（默认 3001/5173），避免与本机已占用的网关/开发服务器冲突
+const GW_PORT = Number(process.env.E2E_GW_PORT) || 3001
+const FE_PORT = Number(process.env.E2E_FE_PORT) || 5173
+const FE_URL = `http://127.0.0.1:${FE_PORT}/`
+const ORIGINS = `http://localhost:${FE_PORT},http://127.0.0.1:${FE_PORT}`
 
 const log = (...args) => console.log('[e2e]', ...args)
 const results = []
@@ -74,7 +76,7 @@ try {
 
   log('启动前端 dev server…')
   procs.push(
-    startProcess('vite', process.execPath, [resolve(frontendDir, 'node_modules/vite/bin/vite.js'), '--strictPort'], {
+    startProcess('vite', process.execPath, [resolve(frontendDir, 'node_modules/vite/bin/vite.js'), '--strictPort', '--port', String(FE_PORT)], {
       cwd: frontendDir,
       env: { ...process.env },
     }),

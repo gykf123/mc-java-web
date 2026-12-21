@@ -16,8 +16,10 @@ const gatewayDir = resolve(repoRoot, 'gateway')
 const frontendDir = resolve(repoRoot, 'frontend')
 const outDir = resolve(repoRoot, '.cache/bench')
 
-const GW_PORT = 3001
-const FE_URL = 'http://127.0.0.1:4173/'
+// 端口可用环境变量覆盖（默认 3001/4173），避免与本机已占用的网关冲突
+const GW_PORT = Number(process.env.E2E_GW_PORT) || 3001
+const FE_PORT = Number(process.env.E2E_FE_PORT) || 4173
+const FE_URL = `http://127.0.0.1:${FE_PORT}/`
 const VIEWPORTS = [
   { name: '1920x1080', width: 1920, height: 1080 },
   { name: '1280x720', width: 1280, height: 720 },
@@ -78,12 +80,12 @@ try {
       MODE: 'offline',
       GATEWAY_HOST: '127.0.0.1',
       GATEWAY_PORT: String(GW_PORT),
-      ALLOWED_ORIGIN: 'http://127.0.0.1:4173,http://localhost:4173',
+      ALLOWED_ORIGIN: `http://127.0.0.1:${FE_PORT},http://localhost:${FE_PORT}`,
       WORLD_SEED: '20261218',
       RENDER_RADIUS: '3',
     },
   })
-  start('preview', process.execPath, [resolve(frontendDir, 'node_modules/vite/bin/vite.js'), 'preview', '--strictPort'], {
+  start('preview', process.execPath, [resolve(frontendDir, 'node_modules/vite/bin/vite.js'), 'preview', '--strictPort', '--port', String(FE_PORT)], {
     cwd: frontendDir,
   })
 
