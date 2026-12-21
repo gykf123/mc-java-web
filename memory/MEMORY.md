@@ -11,6 +11,6 @@
 
 ## 当前活跃任务
 
-- mc-java-web 项目（仓库 `gykf123/mc-java-web`，本地 `/root/.nanobot/workspace/proj/mc-java-web`）：细节全部在 [`wiki/mc-java-web.md`](wiki/mc-java-web.md)，改动前先读。主线：产品化整改（去个人定制、CONTRIBUTING/FAQ/配置表/免责声明）、线上演示页可玩与开始页视觉重做、Paper 插件按「纯协议中继」重写、安全整改（默认只读、去除外挂式表述）。
-- 线上 Pages → WSS → live 网关 → 真实测试服 `jint.mcsh.gg` 的链路曾跑通（区块窗口修复已提交 `73ed3b4`），但后端暂为 serveo 临时隧道、约 10–12 分钟换址，线上验证易退化；当前在查 live 进服后间歇性嵌入方块（`frontend/src/main.ts` 有未提交诊断改动且 `controls.isEmbedded()` 未实现、tsc 不过），详见 `wiki/mc-java-web.md` 的「区块窗口与落地/嵌入方块问题」「其它待办」。
-- 正式 VPS 部署仍未完成：免费托管尚未注册（临时邮箱 mail.tm 可用），VPS 凭据 / 域名 DNS / Pages 自定义域待用户提供。
+- mc-java-web 项目（仓库 `gykf123/mc-java-web`，本地 `/root/.nanobot/workspace/proj/mc-java-web`）：细节全部在 [`wiki/mc-java-web.md`](wiki/mc-java-web.md)，改动前先读。**下一步主线**：把 Paper 插件从「会话式中继」重写为「纯协议中继」（插件内嵌 MC 协议客户端向 `127.0.0.1:<server-port>` 真实 TCP 登录，服务端看到具名真实玩家；WS 端点仍由 `RelayServer` 提供，保留 Origin 白名单/限流/会话上限）——先改 `docs/ARCHITECTURE.md` 第 9 节再动 Java，参考 `gateway/src/modes/liveMode.ts`。
+- 已完成并验证：区块窗口 `73ed3b4`、嵌入方块 `801ecfd`、Paper 包名去个人化 `0e2a248`、开始页视觉重做并上线 `c263107`、Paper 默认只读安全整改 `562b158`、产品化 README + CONTRIBUTING + CHANGELOG `a57b106`（最新已推送，工作区干净）。
+- 稳定 wss 后端仍未拿到：免费托管注册已系统性判死（HF AWS WAF、Render hCaptcha、Back4app Cloudflare、Northflank 验证脚本加载失败、Koyeb/Deno 超时、clawcloud 解析失败、Zeabur 关停、Fly.io altcha PoW + 无免费层需绑卡、alwaysdata 强制信用卡）；GitHub Codespaces 能跑网关但端口转发注册不上。**待用户提供 VPS / 域名 DNS / Pages 自定义域**；线上 Pages 仍内嵌失效 serveo 地址（仓库变量 `VITE_GATEWAY_URL`），换后端后用 `.cache/verify/publish-gateway-var.sh` 重设并触发 `deploy-pages.yml`。
