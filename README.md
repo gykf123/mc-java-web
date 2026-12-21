@@ -16,6 +16,7 @@
 - **浏览器即客户端**：WebGL2 渲染，区块网格化（相邻面剔除 + 按区块合并）在 Web Worker 中完成，图集纹理最近邻采样。
 - **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
 - **触屏可玩（iPad / 平板）**：`pointer: coarse` 自动启用（或 URL 加 `?touch=1` 强制）：左侧虚拟摇杆移动、右侧滑动转视角、点按挖掘 / 长按放置、跳 / 潜 / 聊按钮、点选快捷栏。
+- **为移动设备调过的性能**：网格重建请求去重合并 + 8ms 时间预算分批（初始 49 区块的 245 次网格化降到 77 次）；触屏设备像素比上限 1.25、默认视距 2（可用 `?dpr=` 覆盖）。
 - **快捷栏来自服务器真实背包**：物品栏完全由服务端 `window_items` / `set_slot` 等协议包驱动，服务器没给物品就显示空手；只有离线演示模式才显示并标注「演示物品」。
 - **两种后端形态**：VPS 上的 Node 协议网关（任意 MC 服务器），或 Paper 插件中继（jar 丢进 `plugins/` 即完成）。
 - **离线演示模式**：没有 VPS 也能在 5 分钟内跑起来，页面显著标注「非真实服务器连接」。
@@ -267,7 +268,7 @@ A：先跑 `bash scripts/probe-outbound.sh` 探测出站 TCP；若商家封端�
 ## 测试
 
 ```bash
-cd frontend && npx vitest run && npx tsc --noEmit   # 47 项单测 + 类型检查
+cd frontend && npx vitest run && npx tsc --noEmit   # 53 项单测 + 类型检查
 cd frontend && npm run e2e                          # Playwright 端到端 17 项（键鼠）
 cd frontend && npm run e2e:touch                    # 触屏端到端 15 项（CDP 真实 touch 事件）
 cd frontend && npm run bench                        # 1080p 性能基准
@@ -275,16 +276,16 @@ cd gateway  && npm test                             # 63 项（含集成测试�
 mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 ```
 
-最近一次结果（2026-12-19）：
+最近一次结果（2026-12-21）：
 
 | 测试 | 结果 |
 |---|---|
-| 前端单测 | 47/47 通过（5 文件） |
+| 前端单测 | 53/53 通过（6 文件） |
 | 前端类型检查 | exit 0 |
 | 网关单测 + 集成 | 63/63 通过（5 文件） |
 | E2E | 17/17 通过（首屏 409ms / 49 区块 / W 前进 2.79 格 / 挖掘放置 / 聊天回环 / 零异常） |
 | 触屏 E2E | 15/15 通过（`?touch=1` + CDP touch：摇杆前进 2.86 格 / 滑动转视角 25° / 点按挖掘 / 长按放置 / 跳跃 / 聊天按钮 / 零异常） |
-| 性能基准 | 1080p 首屏 232ms、60.0 FPS、59 draw calls、JS 堆峰值 60MB、网关 RSS 100.9MB（SwiftShader 软光栅，下限参考） |
+| 性能基准 | 1080p 首屏 314ms、38.3 FPS、59 draw calls、JS 堆峰值 23.7MB、网关 RSS 99.3MB（SwiftShader 软光栅 + 本机 load 3.6，波动大，仅作下限参考） |
 | Paper 插件构建 | BUILD SUCCESS，`McWebRelay-0.1.0.jar` (237 KB) |
 | Paper 插件真实服务端运行 | ✅ Paper 1.20.4 (build 499) 加载 jar，控制台打印体验链接；`test-paper-relay.mjs` 12/12 PASS；`paper-frontend.mjs`（进入→移动→挖掘→放置→聊天）PASS |
 

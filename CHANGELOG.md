@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### 性能
+
+- **网格重建队列（`frontend/src/render/meshQueue.ts`）**：区块到达 / 方块改动触发的重建请求去重合并，
+  按 8ms 时间预算分批 flush。初始 49 区块的 245 次网格化请求去重为 77 次，避免一次性卡住 Worker。
+  新增 `frontend/tests/meshQueue.test.ts`（6 项）。
+- **触屏设备降级**：像素比上限 1.25（桌面仍为 2，可用 `?dpr=` 覆盖）；开始页视距默认 2（桌面仍为 3）。
+- 渲染循环内每帧位置快照改为模块级复用对象，减少 GC 抖动。
+- `frontend/e2e/smoke.mjs` / `bench.mjs` 端口支持 `E2E_GW_PORT` / `E2E_FE_PORT` 覆盖，
+  避免与本机已占用的网关 / 开发服务器冲突。
+
 ### 新增
 
 - **触屏适配（iPad / 平板）**：`pointer: coarse` 自动启用（或 `?touch=1` 强制）。

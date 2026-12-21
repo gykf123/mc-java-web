@@ -42,6 +42,8 @@
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 相邻面剔除 + 按区块合并 geometry + Web Worker 网格化 | ✅ | `frontend/tests/mesher.test.ts`（9 项）；49 区块 59 draw calls |
+| 网格重建去重 + 时间预算分批（移动端性能） | ✅ | `frontend/src/render/meshQueue.ts` + `tests/meshQueue.test.ts`（6 项）；245 次请求 → 77 次重建 |
+| 触屏设备像素比 / 视距降级 | ✅ | `renderer.ts`（触屏 dpr 上限 1.25，`?dpr=` 可覆盖）、`hud.ts`（触屏视距默认 2）；iPad 真机 FPS 待用户实测 |
 | 图集 + NearestFilter + 关闭 mipmap | ✅ | `frontend/tests/uv.test.ts`；`atlas.ts` |
 | 卸载区块释放 GPU 资源 | ✅ | `Renderer.removeChunk()` 逐个 dispose；代码审查 |
 | WASD / 空格跳 / Shift 潜行 / Ctrl·R 疾跑 | ✅ | `frontend/tests/controls.test.ts`（13 项）+ E2E |
@@ -102,6 +104,8 @@ npm run e2e             → 17/17 PASS（含移动/挖掘/放置/聊天/F3/零�
 
 # 性能基准
 npm run bench           → 1080p 首屏 232ms / 60.0 FPS / 60MB 堆；网关 RSS 100.9MB
+                        （2026-12-21 复测：1080p 首屏 314ms / 38.3 FPS / 23.7MB 堆；720p 199ms / 54.7 FPS；
+                          本机 load average 3.6/5 核，软件光栅下波动大，仅作下限参考）
 
 # Paper 插件构建
 mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package
