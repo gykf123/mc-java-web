@@ -210,6 +210,38 @@ export function loadAtlasTexture(url: string = PACK_ATLAS_URL): Promise<THREE.Te
   })
 }
 
+// 裂纹贴图常量单独放 crackMeta.ts（无 three 依赖，单测可直接引用）
+export { CRACK_TEXTURE_URL, CRACK_STAGES } from './crackMeta'
+import { CRACK_TEXTURE_URL, CRACK_STAGES } from './crackMeta'
+
+/**
+ * 异步加载挖掘裂纹贴图。
+ * repeat.x = 1/CRACK_STAGES 让整张 10 格贴图摊成「一格 = u∈[0,1]」，
+ * 调用方只需设置 offset.x = stage / CRACK_STAGES 即可切到第 stage 格。
+ * 加载失败返回 null（调用方静默不显示裂纹，绝不伪造）。
+ */
+export function createCrackTexture(url: string = CRACK_TEXTURE_URL): Promise<THREE.Texture | null> {
+  return new Promise((resolve) => {
+    new THREE.TextureLoader().load(
+      url,
+      (tex) => {
+        tex.flipY = false
+        tex.magFilter = THREE.NearestFilter
+        tex.minFilter = THREE.NearestFilter
+        tex.generateMipmaps = false
+        tex.wrapS = THREE.ClampToEdgeWrapping
+        tex.wrapT = THREE.ClampToEdgeWrapping
+        tex.colorSpace = THREE.SRGBColorSpace
+        tex.repeat.set(1 / CRACK_STAGES, 1)
+        tex.needsUpdate = true
+        resolve(tex)
+      },
+      undefined,
+      () => resolve(null),
+    )
+  })
+}
+
 /** 供 HUD 用的 dataURL 图集（CSS background-position 取单格） */
 export function atlasDataURL(): string {
   const W = ATLAS_COLS * ATLAS_TILE_PX

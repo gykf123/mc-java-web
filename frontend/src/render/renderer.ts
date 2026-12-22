@@ -2,7 +2,7 @@
 // 只做「收到网格 → 上传 GPU」这一层，网格化在 Worker 中完成。
 import * as THREE from 'three'
 import { createAtlasTexture } from '../textures/atlas'
-import { CHUNK_SIZE, WATER } from '../world/blocks'
+import { CHUNK_SIZE, WATER, crackStage } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
 
@@ -52,6 +52,10 @@ export class Renderer {
   private readonly chunkMeshes = new Map<string, THREE.Mesh[]>()
   private readonly sky: THREE.Mesh
   private readonly highlight: THREE.LineSegments
+  /** 挖掘裂纹覆盖层（10 级进度，贴图 crack.png 横向 10 格） */
+  private readonly crackMesh: THREE.Mesh
+  private readonly crackMat: THREE.MeshBasicMaterial
+  private crackStage = -1
   private readonly avatars = new Map<string, AvatarEntry>()
   private readonly avatarMats: THREE.MeshBasicMaterial[]
   private readonly clock = new THREE.Clock()
@@ -103,6 +107,22 @@ export class Renderer {
     this.highlight = this.buildHighlight()
     this.highlight.visible = false
     this.scene.add(this.highlight)
+
+    // 裂纹覆盖层：略大于方块避免 z-fighting，透明叠加、不写深度
+    this.crackMat = new THREE.MeshBasicMaterial({
+      map: null,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      side: THREE.FrontSide,
+    })
+    this.crackMesh = new THREE.Mesh(new THREE.BoxGeometry(1.004, 1.004, 1.004), this.crackMat)
+    this.crackMesh.visible = false
+    this.crackMesh.renderOrder = 3
+    this.crackMesh.frustumCulled = false
+    this.scene.add(this.crackMesh)
 
     // 玩家模型共享材质：皮肤 / 衣服 / 裤子 / 头发
     this.avatarMats = [
@@ -387,6 +407,35 @@ export class Renderer {
     this.highlight.position.set(x + 0.5, y + 0.5, z + 0.5)
   }
 
+  /**
+   * 显示/更新挖掘裂纹。
+   * @param x 方块坐标；null 表示隐藏
+   * @param progress 0..1 挖掘进度，映射到 10 级裂纹（0 级不显示）
+   */
+  setCrack(x: number | null, y = 0, z = 0, progress = 0): void {
+    if (x === null || progress <= 0) {
+      this.crackMesh.visible = false
+      this.crackStage = -1
+      return
+    }
+    const stage = crackStage(progress)
+    this.crackMesh.visible = true
+    this.crackMesh.position.set(x + 0.5, y + 0.5, z + 0.5)
+    if (stage !== this.crackStage) {
+      this.crackStage = stage
+      const map = this.crackMat.map
+      if (map) {
+        map.offset.x = stage / 10
+        map.needsUpdate = true
+      }
+    }
+  }
+
+  /** 裂纹层当前是否可见（诊断/E2E 用） */
+  get crackVisible(): boolean {
+    return this.crackMesh.visible
+  }
+
   /** 目标方块是否为水（用于水下判定） */
   static isWaterId(id: number): boolean {
     return id === WATER
@@ -440,6 +489,16 @@ export class Renderer {
     old.dispose()
   }
 
+  /** 替换挖掘裂纹贴图（异步加载完成后调用；null 表示加载失败，裂纹层保持不显示） */
+  setCrackTexture(tex: THREE.Texture | null): void {
+    if (!tex) return
+    const old = this.crackMat.map
+    this.crackMat.map = tex
+    this.crackMat.needsUpdate = true
+    if (old && old !== tex) old.dispose()
+    this.crackStage = -1
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.raf)
     window.removeEventListener('resize', this.resizeHandler)
@@ -453,6 +512,9 @@ export class Renderer {
     ;(this.sky.material as THREE.Material).dispose()
     this.highlight.geometry.dispose()
     ;(this.highlight.material as THREE.Material).dispose()
+    this.crackMesh.geometry.dispose()
+    this.crackMat.map?.dispose()
+    this.crackMat.dispose()
     this.renderer.dispose()
   }
 }

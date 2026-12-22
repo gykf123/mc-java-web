@@ -17,6 +17,7 @@
 - **真实 16x16 方块贴图**：图集来自开源贴图包 [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0），**不使用任何 Mojang 官方素材**；可用 `tools/build-atlas.py` 从上游重新生成（见[贴图来源与许可](#贴图来源与许可)）。
 - **F3 调试面板**：显示坐标 / 区块坐标 / 朝向 / 当前 biome / 目标方块 id 与名称，方便核对客户端渲染与服务器实际地形是否一致（live 与 paper 两种模式的 biome 都来自服务器真实数据）。
 - **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
+- **挖掘有进度与裂纹**：按住左键按方块硬度累积进度（石头 1.5s、黑曜石 50s、基岩不可破坏），播放 10 级破坏裂纹，满格才真正破坏。
 - **触屏可玩（iPad / 平板）**：`pointer: coarse` 自动启用（或 URL 加 `?touch=1` 强制）：左侧虚拟摇杆移动、右侧滑动转视角、点按挖掘 / 长按放置、跳 / 潜 / 聊按钮、点选快捷栏。
 - **为移动设备调过的性能**：网格重建请求去重合并 + 8ms 时间预算分批（初始 49 区块的 245 次网格化降到 77 次）；触屏设备像素比上限 1.25、默认视距 2（可用 `?dpr=` 覆盖）。
 - **快捷栏来自服务器真实背包**：物品栏完全由服务端 `window_items` / `set_slot` 等协议包驱动，服务器没给物品就显示空手；只有离线演示模式才显示并标注「演示物品」。
@@ -88,7 +89,7 @@
 - [x] **M2** 骨架：Vite+TS 前端、Node 网关、Nginx、Docker Compose、两条 GitHub Actions
 - [x] **M3** 最小链路：WS → 网关 → 内置世界 → 屏幕出方块（离线演示模式）
 - [x] **M4** 增量迭代：移动 / 地形 / 挖掘放置 / 聊天 / 多人实体 / HUD / 性能 / 手动重连
-- [x] **M5** 测试与文档：单测 98 项、E2E 17 项、基准、验收清单、复刻清单
+- [x] **M5** 测试与文档：单测 138 项（前端 75 + 网关 63）、E2E 19 项、基准、验收清单、复刻清单
 - [x] **M6** Paper 插件形态中继（源码 + 可构建 jar + 控制台体验链接）
 - [x] **M7** Paper 插件真实服务端运行时验收：本地 Paper 1.20.4 (build 499) 加载 jar，控制台打印体验链接；WS 集成 12/12、前端直连端到端 PASS
 - [x] **M8** 真实服务器链路验收：Cloudflare 命名隧道（`wss://<tunnel-host>/ws`）→ 本机 Node 网关 → 真实 1.21.4 离线模式服务器，进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置全部通过；iPad Safari 真机可玩
@@ -275,22 +276,22 @@ A：按 F3 看坐标、区块坐标与 biome，再用 `node gateway/scripts/veri
 ## 测试
 
 ```bash
-cd frontend && npx vitest run && npx tsc --noEmit   # 58 项单测 + 类型检查
-cd frontend && npm run e2e                          # Playwright 端到端 17 项（键鼠）
+cd frontend && npx vitest run && npx tsc --noEmit   # 75 项单测 + 类型检查
+cd frontend && npm run e2e                          # Playwright 端到端 19 项（键鼠）
 cd frontend && npm run e2e:touch                    # 触屏端到端 15 项（CDP 真实 touch 事件）
 cd frontend && npm run bench                        # 1080p 性能基准
 cd gateway  && npm test                             # 63 项（含集成测试）
 mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 ```
 
-最近一次结果（2026-12-21）：
+最近一次结果（2026-12-22）：
 
 | 测试 | 结果 |
 |---|---|
-| 前端单测 | 58/58 通过（7 文件） |
+| 前端单测 | 75/75 通过（9 文件） |
 | 前端类型检查 | exit 0 |
 | 网关单测 + 集成 | 63/63 通过（5 文件） |
-| E2E | 17/17 通过（首屏 409ms / 49 区块 / W 前进 2.79 格 / 挖掘放置 / 聊天回环 / 零异常） |
+| E2E | 19/19 通过（首屏 446ms / 49 区块 / W 前进 2.6 格 / 按住挖掘显示裂纹 / 挖掘放置 / 聊天回环 / F3 / Tab 玩家列表 / 零异常） |
 | 触屏 E2E | 15/15 通过（`?touch=1` + CDP touch：摇杆前进 2.86 格 / 滑动转视角 25° / 点按挖掘 / 长按放置 / 跳跃 / 聊天按钮 / 零异常） |
 | 性能基准 | 1080p 首屏 314ms、38.3 FPS、59 draw calls、JS 堆峰值 23.7MB、网关 RSS 99.3MB（SwiftShader 软光栅 + 本机 load 3.6，波动大，仅作下限参考） |
 | Paper 插件构建 | BUILD SUCCESS，`McWebRelay-0.1.0.jar` (237 KB) |

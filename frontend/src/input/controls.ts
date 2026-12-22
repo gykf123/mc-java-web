@@ -1,7 +1,7 @@
 // 第一人称控制：指针锁定、键鼠输入、AABB 碰撞物理、DDA 体素射线拾取。
 // 手感参数尽量贴近原版：行走 4.317 m/s、疾跑 5.612 m/s、潜行 1.295 m/s、
 // 跳跃初速 9 m/s（≈1.27 格跳跃高度）、重力 32 m/s²、眼睛高度 1.62 格。
-import { isSolid } from '../world/blocks'
+import { isSolid, blockHardness } from '../world/blocks'
 
 export interface Pose {
   x: number
@@ -38,6 +38,8 @@ export interface ControlsOptions {
   onLockChange: (locked: boolean) => void
   onTargetChange: (hit: RayHit | null) => void
   onSprintChange?: (sprinting: boolean) => void
+  /** 挖掘进度回调（0..1）；hit 为 null 表示无目标/已取消 */
+  onBreakProgress?: (hit: RayHit | null, progress: number) => void
   /** 是否允许此刻锁定指针（例如聊天输入框打开时禁止） */
   canLock?: () => boolean
 }
@@ -75,6 +77,10 @@ export class Controls {
   private lastBreakAt = 0
   private lastPlaceAt = 0
   private lastTargetKey = ''
+  /** 按住左键持续挖掘状态机 */
+  private breaking = false
+  private breakProgress = 0
+  private breakTargetKey = ''
   private readonly handlers: Array<[EventTarget, string, EventListener]> = []
   private disposed = false
 
@@ -97,6 +103,7 @@ export class Controls {
         this.keys.clear()
         this.sprinting = false
         this.opts.onSprintChange?.(false)
+        this.endBreak()
       }
       this.opts.onLockChange(this.locked)
     })
@@ -120,11 +127,15 @@ export class Controls {
         return
       }
       ev.preventDefault()
-      if (ev.button === 0) this.breakBlock()
+      if (ev.button === 0) this.beginBreak()
       else if (ev.button === 2) this.placeBlock()
     }) as EventListener)
 
     this.on(canvas, 'contextmenu', ((ev: Event) => ev.preventDefault()) as EventListener)
+
+    this.on(window, 'mouseup', ((ev: MouseEvent) => {
+      if (ev.button === 0) this.endBreak()
+    }) as EventListener)
 
     this.on(canvas, 'wheel', ((ev: WheelEvent) => {
       if (!this.locked) return
@@ -309,7 +320,55 @@ export class Controls {
 
     const moved = Math.abs(p.x - beforeX) > 1e-5 || Math.abs(p.y - beforeY) > 1e-5 || Math.abs(p.z - beforeZ) > 1e-5
     this.updateTarget()
+    this.tickBreak(dt)
     if (moved) this.opts.onMove({ ...p })
+  }
+
+  /** 按住左键开始持续挖掘（真实手感：进度累积到 1 才破坏） */
+  beginBreak(): void {
+    if (this.breaking) return
+    this.breaking = true
+    this.breakProgress = 0
+    this.breakTargetKey = ''
+  }
+
+  /** 松开左键 / 解锁 / 目标变化时结束挖掘 */
+  endBreak(): void {
+    if (!this.breaking) return
+    this.breaking = false
+    this.breakProgress = 0
+    this.breakTargetKey = ''
+    this.opts.onBreakProgress?.(null, 0)
+  }
+
+  /** 每帧推进挖掘进度；目标切换或不可破坏则重置 */
+  private tickBreak(dt: number): void {
+    if (!this.breaking) return
+    const hit = this.target
+    if (!hit) {
+      this.endBreak()
+      return
+    }
+    const key = `${hit.x},${hit.y},${hit.z}`
+    if (key !== this.breakTargetKey) {
+      this.breakTargetKey = key
+      this.breakProgress = 0
+    }
+    const hardness = blockHardness(hit.id)
+    if (!isFinite(hardness)) {
+      // 不可破坏（基岩）：进度停在 0，不触发破坏
+      this.opts.onBreakProgress?.(hit, 0)
+      return
+    }
+    this.breakProgress = advanceBreak(this.breakProgress, dt, hardness)
+    this.opts.onBreakProgress?.(hit, this.breakProgress)
+    if (this.breakProgress >= 1) {
+      this.breaking = false
+      this.breakProgress = 0
+      this.breakTargetKey = ''
+      this.opts.onBreak(hit.x, hit.y, hit.z)
+      this.opts.onBreakProgress?.(null, 0)
+    }
   }
 
   /** 当前是否与实心方块重叠（用于诊断“进服卡在方块里”） */
@@ -457,6 +516,15 @@ export class Controls {
     this.handlers.length = 0
     this.keys.clear()
   }
+}
+
+/**
+ * 挖掘进度推进（纯函数，便于单测）：按住秒数 → 进度 0..1。
+ * hardness 为 Infinity（基岩等不可破坏方块）时进度恒为 0。
+ */
+export function advanceBreak(progress: number, dt: number, hardness: number): number {
+  if (!isFinite(hardness) || hardness <= 0) return 0
+  return Math.min(1, progress + dt / hardness)
 }
 
 export function wrapDeg(v: number): number {

@@ -7,6 +7,23 @@
 
 ### 新增
 
+- **挖掘进度 + 方块破坏裂纹（按硬度计时）**：
+  - `frontend/src/world/blocks.ts`：新增 `HARDNESS` 硬度表与 `blockHardness(id)`（基岩 `Infinity` 不可破坏、
+    石头 1.5s、黑曜石 50s、泥土/沙砾 0.75s、原木/木板/圆石 2.0s 等）、
+    `crackStage(progress)` 进度→裂纹级数（1..9）。
+  - `frontend/src/input/controls.ts`：左键改为「按住挖掘」状态机（`beginBreak` / `endBreak` / `tickBreak`），
+    目标切换或不可破坏方块自动重置；新增纯函数 `advanceBreak(progress, dt, hardness)`。
+    `breakBlock()` 立即破坏路径保留（E2E 与触屏点按依赖）。
+  - `frontend/src/render/renderer.ts`：新增裂纹覆盖层（`BoxGeometry(1.004)` + `MeshBasicMaterial`，
+    `polygonOffset` / `depthWrite: false` / `renderOrder: 3`），`setCrack(x, y, z, progress)` 按
+    `crackStage` 切 `map.offset.x`；`setCrackTexture()` 注入贴图；新增只读 `crackVisible` 诊断属性。
+  - `frontend/public/textures/crack.png`（160×16，横向 10 格，stage0 全透明、stage1..9 不透明像素递增）
+    由 `tools/build-crack.py` 程序化生成（不使用 Mojang 素材）。
+  - 新增 `frontend/src/textures/crackMeta.ts`（无 three 依赖的常量，供单测引用）、
+    `frontend/tests/breaking.test.ts`（10 项：硬度表 / `advanceBreak` / `crackStage` 单调性 / PNG 尺寸与各级像素递增）。
+  - `frontend/e2e/smoke.mjs` 新增断言「按住挖掘显示裂纹进度层」（按住 → 裂纹可见，松开 → 不可见）。
+- **Tab 键切换玩家列表**：`hud.togglePlayerList()` 接入 Tab 键（`preventDefault` 阻止浏览器焦点切换），
+  E2E 新增断言 `Tab 键切换玩家列表`。
 - **顶点环境光遮蔽（AO）**：`frontend/src/render/mesher.ts` 新增 `computeAO()`，每个面顶点采样面外侧
   2 个侧邻 + 1 个角邻方块，分 4 档亮度（0.5 / 0.68 / 0.84 / 1）写入顶点色；按 AO 各向异性
   （`ao[0]+ao[2] > ao[1]+ao[3]`）翻转对角线剖分，避免明暗错位。水不参与遮挡。

@@ -50,10 +50,11 @@
 | WASD / 空格跳 / Shift 潜行 / Ctrl·R 疾跑 | ✅ | `frontend/tests/controls.test.ts`（13 项）+ E2E |
 | 鼠标锁定 + 灵敏度 + 滚轮/数字键切栏 | ✅ | 同上 |
 | 触屏适配（虚拟摇杆 / 滑动视角 / 点按挖·长按放 / 跳·潜·聊按钮 / 快捷栏点选） | ✅ | `frontend/src/input/touch.ts` + `tests/touch.test.ts`（12 项）+ `e2e/touch.mjs` 15/15 PASS（CDP 真实 touch 事件）；iPad Safari 真机待复测 |
-| 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E |
+| 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E；破坏/放置经网关 `block_set` 往返；左键为按住挖掘 |
+| 挖掘进度 + 裂纹（按方块硬度） | ✅ | `blockHardness()` 硬度表 + `advanceBreak()` 纯函数 + 10 级 `crack.png` 覆盖层（`Renderer.setCrack`）；`frontend/tests/breaking.test.ts` 10 项（含 PNG 10×16 与各级不透明像素递增校验）；E2E `按住挖掘显示裂纹进度层` PASS |
 | 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
 | F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称；paper 模式 biome 来自插件解析的 `registry_data`（本地 Paper 1.20.4 实测 `minecraft:forest`） |
-| Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；**未接入按键**（见 3 节） |
+| Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；Tab 键已绑定（`preventDefault` 阻止浏览器焦点切换）；E2E `Tab 键切换玩家列表` 断言 hidden → false |
 | HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css`；**快捷栏完全由服务器背包协议驱动**（`window_items` / `set_slot` / `set_cursor_item`），服务器没给物品就显示空手；仅离线演示模式显示并标注「演示物品」 |
 | 其他玩家实体 + 名牌 | ✅ | 离线机器人；live 模式解析 `player_info`/`named_entity_spawn` |
 | 天空 / 雾 / 水下效果 | ✅ | 渐变天空球、`Fog` 视距联动、水下雾 2~24 |
@@ -77,10 +78,10 @@
 |---|---|---|
 | 正版 Microsoft 登录 | ❌ | 高难度可选项，需在网关侧实现 device-code 流程与 token 管理；本轮未做。离线模式已满足必须项 |
 | 自动断线重连（指数退避） | ❌ | 当前只有手动「重新连接」。后续在 `client.ts` 加重连状态机 |
-| Tab 键绑定玩家列表 | ❌ | `hud.togglePlayerList()` 已实现但未接键（避免与浏览器 Tab 焦点冲突，需 `preventDefault`） |
+| Tab 键绑定玩家列表 | ✅ | 已绑定，见 2.2 |
 | 平滑光照 / 阴影 / AO | 🟡 | 已实现**顶点 AO**（4 档亮度 + 对角线翻转，`mesher.ts: computeAO`）；未实现原版 27 邻域天空光/方块光传播（无光照等级、无洞穴变暗、无火把光）。见 `docs/REPLICATION.md` |
 | 日月 / 昼夜循环 / 云 | ❌ | 天空为静态渐变球 |
-| 第一人称手臂 / 挥动动画 / 破坏裂纹 / 粒子 | ❌ | 未实现；`held` 仅显示快捷栏物品图标 |
+| 第一人称手臂 / 挥动动画 / 粒子 | ❌ | 未实现；`held` 仅显示快捷栏物品图标（破坏裂纹已实现，见 2.2） |
 | 音效 | ❌ | 仓库零二进制资源约束下未引入音频 |
 | 内置 Minecraft 像素字体 | ❌ | 使用本地字体 fallback（`--font-pixel`），非官方字体文件 |
 | 真实服务器多人同步验收 | ⏳ | 单人进服已验证；多玩家同屏同步需第二个真实客户端或第二会话，未测 |
@@ -91,8 +92,8 @@
 ## 4. 已执行的验证命令与结果
 
 ```text
-# 前端单测（8 个文件 / 65 项）
-npx vitest run          → Test Files 8 passed (8) / Tests 65 passed (65)
+# 前端单测（9 个文件 / 75 项）
+npx vitest run          → Test Files 9 passed (9) / Tests 75 passed (75)
 
 # 前端类型检查
 npx tsc --noEmit        → exit 0
@@ -101,7 +102,7 @@ npx tsc --noEmit        → exit 0
 npm test (gateway)      → Test Files 5 passed (5) / Tests 63 passed (63)
 
 # 端到端（Playwright + Chromium）
-npm run e2e             → 17/17 PASS（含移动/挖掘/放置/聊天/F3/零异常）
+npm run e2e             → 19/19 PASS（含移动/挖掘裂纹/破坏/放置/聊天/F3/Tab 玩家列表/零异常）
 
 # 性能基准
 npm run bench           → 1080p 首屏 232ms / 60.0 FPS / 60MB 堆；网关 RSS 100.9MB

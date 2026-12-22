@@ -147,6 +147,15 @@ try {
   check('准星射线拾取到脚下方块', !!target, target ? `${target.x},${target.y},${target.z} id=${target.id}` : '无命中')
 
   if (target) {
+    // 3.1) 按住左键挖掘：进度累积 → 裂纹层可见；松开 → 裂纹消失
+    await page.evaluate(() => window.__MCWEB__.controls.beginBreak())
+    await sleep(350)
+    const crackOn = await page.evaluate(() => window.__MCWEB__.renderer.crackVisible)
+    await page.evaluate(() => window.__MCWEB__.controls.endBreak())
+    await sleep(120)
+    const crackOff = await page.evaluate(() => window.__MCWEB__.renderer.crackVisible)
+    check('按住挖掘显示裂纹进度层', crackOn === true && crackOff === false, `按住=${crackOn} 松开=${crackOff}`)
+
     await page.evaluate(() => window.__MCWEB__.breakBlock())
     await page.waitForFunction(
       ({ x, y, z }) => window.__MCWEB__.getBlock(x, y, z) === 0,

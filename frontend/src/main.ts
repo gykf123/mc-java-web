@@ -8,7 +8,7 @@ import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
 import { Controls, type RayHit } from './input/controls'
 import { TouchControls, isTouchDevice } from './input/touch'
 import { Hud } from './hud/hud'
-import { loadAtlasTexture, PACK_ATLAS_URL } from './textures/atlas'
+import { loadAtlasTexture, PACK_ATLAS_URL, createCrackTexture } from './textures/atlas'
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER } from './world/blocks'
 import { decodeChunkPayload, chunkKey } from './world/chunk'
 
@@ -298,6 +298,14 @@ function setupControls(): Controls {
     },
     onTargetChange: (hit: RayHit | null) => {
       renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
+      renderer.setCrack(null)
+    },
+    onBreakProgress: (hit: RayHit | null, progress: number) => {
+      if (!hit || progress <= 0) {
+        renderer.setCrack(null)
+        return
+      }
+      renderer.setCrack(hit.x, hit.y, hit.z, progress)
     },
     canLock: () => worldReady && !hud.isChatOpen,
   })
@@ -316,6 +324,7 @@ function teardownSession(): void {
   renderer.clearChunks()
   worker?.postMessage({ type: 'clear' } satisfies WorkerIn)
   renderer.setHighlight(null)
+  renderer.setCrack(null)
   hud.setLockHint(false)
 }
 
@@ -541,6 +550,11 @@ void loadAtlasTexture().then((tex) => {
   if (!tex) return
   renderer.setAtlas(tex)
   hud.setAtlasUrl(PACK_ATLAS_URL)
+})
+
+// 挖掘裂纹贴图（10 级进度）；加载失败则裂纹层不显示，不影响挖掘手感与破坏。
+void createCrackTexture().then((tex) => {
+  renderer.setCrackTexture(tex)
 })
 
 // 页面关闭或热更新时释放 GPU 与 Worker 资源

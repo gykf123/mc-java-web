@@ -109,6 +109,55 @@ export function isOpaque(id: number): boolean {
   return blockDef(id).opaque
 }
 
+/**
+ * 方块挖掘耗时（秒，空手）。数值参考原版空手挖掘时间，用于客户端挖掘进度与裂纹动画。
+ * 注意：真实破坏时机由服务器决定（网关发 block_dig），这里只影响手感表现。
+ */
+const HARDNESS: Record<number, number> = {
+  1: 1.5, // stone
+  2: 0.75, // dirt
+  3: 0.9, // grass
+  4: 0.75, // sand
+  6: 2.0, // log
+  7: 0.35, // leaves
+  8: 2.0, // planks
+  9: 0.45, // glass
+  10: 2.0, // cobblestone
+  11: Infinity, // bedrock
+  12: 0.9, // gravel
+  13: 3.0, // coal_ore
+  14: 3.0, // iron_ore
+  15: 0.5, // snow
+  16: 3.0, // deepslate
+  17: 1.5, // tuff
+  18: 1.5, // diorite
+  19: 1.5, // andesite
+  20: 1.5, // granite
+  21: 3.0, // copper_ore
+  23: 0.8, // sandstone
+  24: 0.6, // clay
+  25: 2.0, // mossy_cobblestone
+  26: 1.5, // stone_bricks
+  27: 0.5, // ice
+  28: 50, // obsidian
+  29: 3.0, // gold_ore
+  30: 3.0, // diamond_ore
+}
+
+/** 空手挖掘某方块所需秒数；不可破坏（基岩）返回 Infinity */
+export function blockHardness(id: number): number {
+  return HARDNESS[id] ?? 1.0
+}
+
+/**
+ * 挖掘进度 → 裂纹级数（1..9，对应 crack.png 横向 10 格中的第 stage 格；0 表示不显示）。
+ * stage0 是全透明格，因此进度为 0 时返回 0。
+ */
+export function crackStage(progress: number): number {
+  if (progress <= 0) return 0
+  return Math.min(9, Math.max(1, Math.floor(progress * 10)))
+}
+
 /** 透明方块相互之间不剔除面（水-水除外） */
 export function shouldCull(selfId: number, neighborId: number): boolean {
   if (selfId === AIR) return true
