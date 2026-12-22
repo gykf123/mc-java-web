@@ -216,6 +216,21 @@ try {
   const debugText = await page.evaluate(() => document.body.innerText)
   check('F3 调试面板显示坐标与统计', /XYZ:/.test(debugText))
 
+  // Tab 切换玩家列表（原版按住显示，这里做成切换）
+  const listBefore = await page.evaluate(() => {
+    const el = document.querySelector('.player-list')
+    return el ? el.hidden : null
+  })
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(200)
+  const listAfter = await page.evaluate(() => {
+    const el = document.querySelector('.player-list')
+    return el ? el.hidden : null
+  })
+  check('Tab 键切换玩家列表', listBefore !== null && listAfter !== null && listBefore !== listAfter, `hidden ${listBefore} → ${listAfter}`)
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(150)
+
   await page.screenshot({ path: resolve(shotDir, 'world.png') })
   writeFileSync(resolve(shotDir, 'stats.json'), JSON.stringify({ firstPaintMs, chunkCount, stats, results }, null, 2))
 

@@ -33,6 +33,7 @@ export interface ControlsOptions {
   onPlace: (x: number, y: number, z: number) => void
   onHotbarSelect: (index: number) => void
   onToggleDebug: () => void
+  onTogglePlayerList: () => void
   onOpenChat: () => void
   onLockChange: (locked: boolean) => void
   onTargetChange: (hit: RayHit | null) => void
@@ -140,6 +141,12 @@ export class Controls {
       if (ev.code === 'F3') {
         ev.preventDefault()
         this.opts.onToggleDebug()
+        return
+      }
+      if (ev.code === 'Tab') {
+        // 原版 Tab 按住显示玩家列表；这里做成切换，并阻止浏览器焦点跳转
+        ev.preventDefault()
+        this.opts.onTogglePlayerList()
         return
       }
       if (ev.code === 'KeyT' || (ev.code === 'Slash' && ev.shiftKey)) {

@@ -285,6 +285,7 @@ function setupControls(): Controls {
       hud.toast(item ? item.label : '空槽', 1200)
     },
     onToggleDebug: () => hud.toggleDebug(),
+    onTogglePlayerList: () => hud.togglePlayerList(),
     onOpenChat: () => {
       if (!worldReady) return
       c.unlock()
