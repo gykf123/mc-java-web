@@ -45,7 +45,7 @@ export class Renderer {
   readonly renderer: THREE.WebGLRenderer
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
-  readonly atlas: THREE.Texture
+  atlas: THREE.Texture
 
   private readonly opaqueMat: THREE.MeshBasicMaterial
   private readonly waterMat: THREE.MeshBasicMaterial
@@ -426,6 +426,18 @@ export class Renderer {
       }
     }
     loop()
+  }
+
+  /** 替换图集纹理（真实贴图包加载完成后调用），并释放旧纹理 */
+  setAtlas(tex: THREE.Texture): void {
+    const old = this.atlas
+    if (old === tex) return
+    this.atlas = tex
+    this.opaqueMat.map = tex
+    this.waterMat.map = tex
+    this.opaqueMat.needsUpdate = true
+    this.waterMat.needsUpdate = true
+    old.dispose()
   }
 
   dispose(): void {

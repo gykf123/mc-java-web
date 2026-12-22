@@ -1,5 +1,7 @@
-// 程序化像素纹理图集：16px/格，16 列 × 2 行。不依赖外部图片资源，
-// 保证仓库零二进制资源、Pages 直接可用。采样用 NearestFilter + 关闭 mipmap。
+// 纹理图集：16px/格，16 列 × 2 行。
+// 默认用程序化像素纹理（零外部依赖、离线可用）；真实 16x16 贴图包
+// （public/textures/atlas.png，Pixel Perfection / CC-BY-SA 4.0）加载成功后
+// 由 loadAtlasTexture() 替换。采样统一 NearestFilter + 关闭 mipmap。
 import * as THREE from 'three'
 import { TILE_NAMES, type TileName } from '../world/blocks'
 import { ATLAS_TILE_PX, ATLAS_COLS, ATLAS_ROWS } from './uv'
@@ -138,6 +140,35 @@ export function createAtlasTexture(): THREE.Texture {
   tex.colorSpace = THREE.SRGBColorSpace
   tex.needsUpdate = true
   return tex
+}
+
+/** 真实贴图包图集地址（Vite 会把 public/ 原样复制到 dist/，base 为相对路径） */
+export const PACK_ATLAS_URL = './textures/atlas.png'
+
+/**
+ * 加载打包好的真实贴图图集。
+ * 与 DataTexture 保持同一约定：flipY=false（图片第 0 行对应 v=0，见 uv.ts）、
+ * 最近邻、无 mipmap、sRGB。加载失败返回 null，调用方保留程序化图集。
+ */
+export function loadAtlasTexture(url: string = PACK_ATLAS_URL): Promise<THREE.Texture | null> {
+  return new Promise((resolve) => {
+    new THREE.TextureLoader().load(
+      url,
+      (tex) => {
+        tex.flipY = false
+        tex.magFilter = THREE.NearestFilter
+        tex.minFilter = THREE.NearestFilter
+        tex.generateMipmaps = false
+        tex.wrapS = THREE.ClampToEdgeWrapping
+        tex.wrapT = THREE.ClampToEdgeWrapping
+        tex.colorSpace = THREE.SRGBColorSpace
+        tex.needsUpdate = true
+        resolve(tex)
+      },
+      undefined,
+      () => resolve(null),
+    )
+  })
 }
 
 /** 供 HUD 用的 dataURL 图集（CSS background-position 取单格） */

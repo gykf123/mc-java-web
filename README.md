@@ -14,6 +14,7 @@
 ### 特性
 
 - **浏览器即客户端**：WebGL2 渲染，区块网格化（相邻面剔除 + 按区块合并）在 Web Worker 中完成，图集纹理最近邻采样。
+- **真实 16x16 方块贴图**：图集来自开源贴图包 [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0），**不使用任何 Mojang 官方素材**；可用 `tools/build-atlas.py` 从上游重新生成（见[贴图来源与许可](#贴图来源与许可)）。
 - **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
 - **触屏可玩（iPad / 平板）**：`pointer: coarse` 自动启用（或 URL 加 `?touch=1` 强制）：左侧虚拟摇杆移动、右侧滑动转视角、点按挖掘 / 长按放置、跳 / 潜 / 聊按钮、点选快捷栏。
 - **为移动设备调过的性能**：网格重建请求去重合并 + 8ms 时间预算分批（初始 49 区块的 245 次网格化降到 77 次）；触屏设备像素比上限 1.25、默认视距 2（可用 `?dpr=` 覆盖）。
@@ -268,7 +269,7 @@ A：先跑 `bash scripts/probe-outbound.sh` 探测出站 TCP；若商家封端�
 ## 测试
 
 ```bash
-cd frontend && npx vitest run && npx tsc --noEmit   # 53 项单测 + 类型检查
+cd frontend && npx vitest run && npx tsc --noEmit   # 58 项单测 + 类型检查
 cd frontend && npm run e2e                          # Playwright 端到端 17 项（键鼠）
 cd frontend && npm run e2e:touch                    # 触屏端到端 15 项（CDP 真实 touch 事件）
 cd frontend && npm run bench                        # 1080p 性能基准
@@ -280,7 +281,7 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 
 | 测试 | 结果 |
 |---|---|
-| 前端单测 | 53/53 通过（6 文件） |
+| 前端单测 | 58/58 通过（7 文件） |
 | 前端类型检查 | exit 0 |
 | 网关单测 + 集成 | 63/63 通过（5 文件） |
 | E2E | 17/17 通过（首屏 409ms / 49 区块 / W 前进 2.79 格 / 挖掘放置 / 聊天回环 / 零异常） |
@@ -334,6 +335,19 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 - 跨域 WSS 严格白名单（`map $http_origin` + 网关升级阶段校验），**禁止 `Access-Control-Allow-Origin: *`**。
 - 防火墙只开 22/80/443；网关内部端口只绑 localhost。
 - 会话上限、单帧上限、令牌桶限速、Origin 空值拒绝。
+
+---
+
+## 贴图来源与许可
+
+前端方块图集 `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，每格 16x16）由
+[Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection) 合成，
+作者 Hugh "XSSheep" Rutland，许可 **CC-BY-SA 4.0**（署名与相同方式共享）。
+
+- 本项目**不包含、不分发**任何 Mojang 官方素材。
+- 图集可复现：`python3 tools/build-atlas.py`（需 Python 3 + Pillow；默认下载上游原始贴图到 `.cache/texpack/raw` 再合成，`--no-download` 复用已有原始贴图）。
+- 图集槽位顺序必须与 `frontend/src/world/blocks.ts` 的 `TILE_NAMES` 一致，`frontend/tests/atlasPack.test.ts` 会校验图集尺寸、槽位数量与透明通道。
+- 署名与许可全文见 `frontend/public/textures/CREDITS.txt`（随构建产物一起发布）。
 
 ---
 

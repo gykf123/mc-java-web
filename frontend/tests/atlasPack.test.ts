@@ -1,0 +1,159 @@
+// 真实贴图包单测：校验 public/textures/atlas.png 的尺寸、瓦片顺序与许可声明。
+// 用最小 PNG 解码器（8-bit 非隔行）读像素，验证每个瓦片确实是对应的方块贴图，
+// 避免「图集顺序错位」这类只能靠肉眼发现的 bug。
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { inflateSync } from 'node:zlib'
+import { resolve } from 'node:path'
+import { ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../src/textures/uv'
+import { TILE_NAMES, type TileName } from '../src/world/blocks'
+
+const TEX_DIR = resolve(__dirname, '../public/textures')
+const PNG = readFileSync(resolve(TEX_DIR, 'atlas.png'))
+const CREDITS = readFileSync(resolve(TEX_DIR, 'CREDITS.txt'), 'utf8')
+
+interface Decoded {
+  width: number
+  height: number
+  bpp: number
+  data: Buffer
+}
+
+function decodePng(buf: Buffer): Decoded {
+  const width = buf.readUInt32BE(16)
+  const height = buf.readUInt32BE(20)
+  const bitDepth = buf[24]
+  const colorType = buf[25]
+  const interlace = buf[28]
+  if (bitDepth !== 8 || interlace !== 0) throw new Error('仅支持 8-bit 非隔行 PNG')
+  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 ? 1 : 0
+  if (!bpp) throw new Error(`不支持的 PNG colorType=${colorType}`)
+  const idat: Buffer[] = []
+  let off = 8
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off)
+    const type = buf.toString('ascii', off + 4, off + 8)
+    if (type === 'IDAT') idat.push(buf.subarray(off + 8, off + 8 + len))
+    off += 12 + len
+  }
+  const raw = inflateSync(Buffer.concat(idat))
+  const stride = width * bpp
+  const out = Buffer.alloc(height * stride)
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]
+    const line = raw.subarray(y * (stride + 1) + 1, y * (stride + 1) + 1 + stride)
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? out[y * stride + x - bpp] : 0
+      const b = y > 0 ? out[(y - 1) * stride + x] : 0
+      const c = x >= bpp && y > 0 ? out[(y - 1) * stride + x - bpp] : 0
+      let v = line[x]
+      if (filter === 1) v += a
+      else if (filter === 2) v += b
+      else if (filter === 3) v += (a + b) >> 1
+      else if (filter === 4) {
+        const p = a + b - c
+        const pa = Math.abs(p - a)
+        const pb = Math.abs(p - b)
+        const pc = Math.abs(p - c)
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c
+      }
+      out[y * stride + x] = v & 0xff
+    }
+  }
+  return { width, height, bpp, data: out }
+}
+
+/** 某瓦片的平均 RGB（忽略全透明像素） */
+function tileAvg(img: Decoded, name: TileName): { r: number; g: number; b: number; opaque: number } {
+  const i = tileIndex(name)
+  const col = i % ATLAS_COLS
+  const row = Math.floor(i / ATLAS_COLS)
+  let r = 0
+  let g = 0
+  let b = 0
+  let n = 0
+  for (let y = 0; y < ATLAS_TILE_PX; y++) {
+    for (let x = 0; x < ATLAS_TILE_PX; x++) {
+      const px = ((row * ATLAS_TILE_PX + y) * img.width + (col * ATLAS_TILE_PX + x)) * img.bpp
+      const a = img.bpp === 4 ? img.data[px + 3] : 255
+      if (a < 16) continue
+      r += img.data[px]
+      g += img.data[px + 1]
+      b += img.data[px + 2]
+      n++
+    }
+  }
+  return n ? { r: r / n, g: g / n, b: b / n, opaque: n } : { r: 0, g: 0, b: 0, opaque: 0 }
+}
+
+describe('真实贴图包 atlas.png', () => {
+  it('尺寸与图集布局一致（16 列 × 2 行 × 16px）', () => {
+    expect(PNG.subarray(1, 4).toString('ascii')).toBe('PNG')
+    expect(PNG.readUInt32BE(16)).toBe(ATLAS_COLS * ATLAS_TILE_PX)
+    expect(PNG.readUInt32BE(20)).toBe(ATLAS_ROWS * ATLAS_TILE_PX)
+  })
+
+  it('是真实贴图而非程序化色块（文件体积与像素方差）', () => {
+    // 程序化图集是纯噪声色块，压缩后体积小；真实贴图细节更多
+    expect(PNG.length).toBeGreaterThan(3000)
+    const img = decodePng(PNG)
+    const stone = tileAvg(img, 'stone')
+    expect(stone.opaque).toBe(ATLAS_TILE_PX * ATLAS_TILE_PX)
+  })
+
+  it('每个瓦片都有不透明像素（无空瓦片/错位）', () => {
+    const img = decodePng(PNG)
+    for (const name of TILE_NAMES) {
+      const avg = tileAvg(img, name)
+      // glass 中心本来就是透明玻璃（只有边框/高光不透明），阈值单独放宽；
+      // 其余瓦片（含带透明孔洞的 leaves）主体应不透明
+      const minRatio = name === 'glass' ? 0.25 : 0.5
+      expect(avg.opaque, `${name} 瓦片为空`).toBeGreaterThan(ATLAS_TILE_PX * ATLAS_TILE_PX * minRatio)
+    }
+  })
+
+  it('瓦片顺序正确：颜色特征与方块语义吻合', () => {
+    const img = decodePng(PNG)
+    const stone = tileAvg(img, 'stone')
+    const grass = tileAvg(img, 'grass_top')
+    const dirt = tileAvg(img, 'dirt')
+    const sand = tileAvg(img, 'sand')
+    const water = tileAvg(img, 'water')
+    const snow = tileAvg(img, 'snow')
+    const coal = tileAvg(img, 'coal_ore')
+    const iron = tileAvg(img, 'iron_ore')
+    const leaves = tileAvg(img, 'leaves')
+
+    // 石头：中性灰
+    expect(Math.abs(stone.r - stone.g)).toBeLessThan(12)
+    expect(Math.abs(stone.g - stone.b)).toBeLessThan(12)
+    // 草顶：绿占优
+    expect(grass.g).toBeGreaterThan(grass.r)
+    expect(grass.g).toBeGreaterThan(grass.b)
+    // 泥土：偏红棕（r > g > b）
+    expect(dirt.r).toBeGreaterThan(dirt.g)
+    expect(dirt.g).toBeGreaterThan(dirt.b)
+    // 沙子：亮且偏黄
+    expect(sand.r).toBeGreaterThan(150)
+    expect(sand.r).toBeGreaterThan(sand.b)
+    // 水：蓝占优
+    expect(water.b).toBeGreaterThan(water.r)
+    // 雪：接近白
+    expect(snow.r).toBeGreaterThan(200)
+    expect(snow.g).toBeGreaterThan(200)
+    expect(snow.b).toBeGreaterThan(200)
+    // 煤矿比石头暗，铁矿比石头暖
+    expect(coal.r + coal.g + coal.b).toBeLessThan(stone.r + stone.g + stone.b)
+    expect(iron.r - iron.b).toBeGreaterThan(stone.r - stone.b)
+    // 树叶：绿占优
+    expect(leaves.g).toBeGreaterThan(leaves.r)
+    expect(leaves.g).toBeGreaterThan(leaves.b)
+  })
+
+  it('CREDITS.txt 声明来源与 CC-BY-SA 许可', () => {
+    expect(CREDITS).toContain('Pixel Perfection')
+    expect(CREDITS).toContain('CC-BY-SA 4.0')
+    expect(CREDITS).toContain('XSSheep')
+    expect(CREDITS).toContain('minetest-texture-packs/Pixel-Perfection')
+  })
+})

@@ -10,7 +10,7 @@
 
 | # | 项 | 状态 | 说明 / 差异 |
 |---|---|---|---|
-| 1.1 | 方块纹理（16×16 像素风） | ✅ | 程序化生成的 17 个图集瓦片（16 种方块 + 1 个备用），风格贴近原版但**非官方贴图**（仓库零二进制资源约束） |
+| 1.1 | 方块纹理（16×16 像素风） | ✅ | 真实 16×16 贴图图集 `frontend/public/textures/atlas.png`（256×32，17 槽位），来自开源贴图包 Pixel Perfection（CC-BY-SA 4.0，**非 Mojang 官方素材**）；可用 `tools/build-atlas.py` 从上游重生成；`frontend/tests/atlasPack.test.ts` 5 项校验尺寸/槽位/透明通道 |
 | 1.2 | 图集 + NearestFilter + 无 mipmap | ✅ | `atlas.ts`：`magFilter/minFilter = NearestFilter`，`generateMipmaps = false`，避免远处纹理糊化 |
 | 1.3 | 相邻面剔除（内面不渲染） | ✅ | `mesher.ts`：6 邻面透明判定，49 区块仅 59 draw calls |
 | 1.4 | 按区块合并 geometry | ✅ | 每区块 1 个 `BufferGeometry`，支持 `opaque` 与 `transparent` 两批 |

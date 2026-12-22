@@ -1,0 +1,30 @@
+atlas.png — 16x16 方块贴图图集（256x32，16 列 × 2 行，顺序与 frontend/src/world/blocks.ts 的 TILE_NAMES 一致）
+
+来源贴图包：Pixel Perfection
+作者：Hugh "XSSheep" Rutland
+许可：CC-BY-SA 4.0（https://creativecommons.org/licenses/by-sa/4.0/）
+上游仓库：https://github.com/minetest-texture-packs/Pixel-Perfection
+
+说明：
+- 本图集由上述贴图包中的 16x16 贴图裁切/拼接而成（water 取动画条第一帧），
+  未使用任何 Mojang 官方素材。
+- 按 CC-BY-SA 4.0 要求：保留署名、注明许可，衍生图集以相同许可（CC-BY-SA 4.0）分发。
+
+瓦片映射（TILE_NAMES 顺序 → 源文件）：
+stone        = default_stone.png
+dirt         = default_dirt.png
+grass_top    = default_grass.png
+grass_side   = default_grass_side.png
+sand         = default_sand.png
+water        = default_water_source_animated.png（第 1 帧）
+log_side     = default_tree.png
+log_top      = default_tree_top.png
+leaves       = default_leaves.png
+planks       = default_wood.png
+glass        = default_glass.png
+cobblestone  = default_cobble.png
+bedrock      = bedrock/bedrock.png
+gravel       = default_gravel.png
+coal_ore     = default_mineral_coal.png
+iron_ore     = default_mineral_iron.png
+snow         = default_snow.png

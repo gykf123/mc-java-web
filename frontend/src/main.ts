@@ -8,6 +8,7 @@ import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
 import { Controls, type RayHit } from './input/controls'
 import { TouchControls, isTouchDevice } from './input/touch'
 import { Hud } from './hud/hud'
+import { loadAtlasTexture, PACK_ATLAS_URL } from './textures/atlas'
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER } from './world/blocks'
 import { decodeChunkPayload, chunkKey } from './world/chunk'
 
@@ -513,6 +514,14 @@ let freezeSince = 0
 
 renderer.setFogDistance(renderRadius)
 renderer.start(update)
+
+// 真实 16x16 贴图包（Pixel Perfection，CC-BY-SA 4.0）：加载成功后替换程序化图集；
+// 加载失败则保留程序化图集，不影响可玩性。
+void loadAtlasTexture().then((tex) => {
+  if (!tex) return
+  renderer.setAtlas(tex)
+  hud.setAtlasUrl(PACK_ATLAS_URL)
+})
 
 // 页面关闭或热更新时释放 GPU 与 Worker 资源
 window.addEventListener('pagehide', () => {

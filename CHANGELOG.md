@@ -17,6 +17,12 @@
 
 ### 新增
 
+- **真实 16x16 方块贴图 atlas**：前端不再用程序化色块，改为开源贴图包
+  [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0）合成的
+  `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，17 个槽位）。
+  新增 `frontend/src/textures/atlas.ts`（加载 + 最近邻采样 + 失败回退）、`frontend/tests/atlasPack.test.ts`（5 项）、
+  `tools/build-atlas.py`（从上游下载并合成，可复现）、`frontend/public/textures/CREDITS.txt`（署名与许可）。
+  不使用任何 Mojang 官方素材。
 - **触屏适配（iPad / 平板）**：`pointer: coarse` 自动启用（或 `?touch=1` 强制）。
   左侧虚拟摇杆移动（保留模拟幅度）、右侧滑动转视角、点按挖掘 / 长按（320ms）放置、
   跳 / 潜（点按切换）/ 聊按钮、点选快捷栏；聊天框打开时隐藏摇杆并屏蔽触屏输入。

@@ -42,7 +42,7 @@ export function tileIcon(tile: TileName, size: number, atlasUrl: string): HTMLEl
 export class Hud {
   readonly root: HTMLElement
   private readonly overlay: HTMLElement
-  private readonly atlasUrl: string
+  private atlasUrl: string
   private cb: HudCallbacks | null = null
 
   private readonly notice = EL('div', 'notice')
@@ -354,6 +354,14 @@ export class Hud {
     this.hotbar.title = inv.source === 'demo' ? '离线演示物品（非真实服务器背包）' : '服务器背包（快捷栏 36-44）'
     this.renderSlots()
     this.setHotbar(inv.selected)
+  }
+
+  /** 真实贴图包加载完成后替换 HUD 图标用的图集地址，并重绘快捷栏/手持物 */
+  setAtlasUrl(url: string): void {
+    if (url === this.atlasUrl) return
+    this.atlasUrl = url
+    this.renderSlots()
+    this.setHotbar(this.selectedSlot)
   }
 
   /** 当前选中的槽内容（没有则 null） */
