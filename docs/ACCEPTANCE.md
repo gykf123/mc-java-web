@@ -45,14 +45,14 @@
 | 网格重建去重 + 时间预算分批（移动端性能） | ✅ | `frontend/src/render/meshQueue.ts` + `tests/meshQueue.test.ts`（6 项）；245 次请求 → 77 次重建 |
 | 触屏设备像素比 / 视距降级 | ✅ | `renderer.ts`（触屏 dpr 上限 1.25，`?dpr=` 可覆盖）、`hud.ts`（触屏视距默认 2）；iPad 真机 FPS 待用户实测 |
 | 图集 + NearestFilter + 关闭 mipmap | ✅ | `frontend/tests/uv.test.ts`；`atlas.ts` |
-| 真实 16x16 开源贴图 atlas（非程序化色块） | ✅ | `frontend/public/textures/atlas.png`（256x32，17 槽位，7064 字节）来自 Pixel Perfection（CC-BY-SA 4.0）；`frontend/tests/atlasPack.test.ts` 5 项通过；`tools/build-atlas.py --no-download` 重生成与仓库产物字节一致；`dist/textures/atlas.png` 随构建复制 |
+| 真实 16x16 开源贴图 atlas（非程序化色块） | ✅ | `frontend/public/textures/atlas.png`（256x32，32 槽位，13105 字节）来自 Pixel Perfection（CC-BY-SA 4.0）；后 15 槽位为同包贴图调色改编（见 `CREDITS.txt`）；`frontend/tests/atlasPack.test.ts` 5 项通过；`tools/build-atlas.py --no-download` 重生成与仓库产物字节一致；`dist/textures/atlas.png` 随构建复制 |
 | 卸载区块释放 GPU 资源 | ✅ | `Renderer.removeChunk()` 逐个 dispose；代码审查 |
 | WASD / 空格跳 / Shift 潜行 / Ctrl·R 疾跑 | ✅ | `frontend/tests/controls.test.ts`（13 项）+ E2E |
 | 鼠标锁定 + 灵敏度 + 滚轮/数字键切栏 | ✅ | 同上 |
 | 触屏适配（虚拟摇杆 / 滑动视角 / 点按挖·长按放 / 跳·潜·聊按钮 / 快捷栏点选） | ✅ | `frontend/src/input/touch.ts` + `tests/touch.test.ts`（12 项）+ `e2e/touch.mjs` 15/15 PASS（CDP 真实 touch 事件）；iPad Safari 真机待复测 |
 | 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E |
 | 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
-| F3 调试面板 | ✅ | E2E |
+| F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称 |
 | Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；**未接入按键**（见 3 节） |
 | HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css`；**快捷栏完全由服务器背包协议驱动**（`window_items` / `set_slot` / `set_cursor_item`），服务器没给物品就显示空手；仅离线演示模式显示并标注「演示物品」 |
 | 其他玩家实体 + 名牌 | ✅ | 离线机器人；live 模式解析 `player_info`/`named_entity_spawn` |

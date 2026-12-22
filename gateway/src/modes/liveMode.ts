@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import type { Client } from 'minecraft-protocol'
 import { SEA_LEVEL, CHUNK_SIZE, WORLD_HEIGHT, BLOCK_NAMES } from '../world/blocks.js'
 import { rleEncode, u8ToBase64 } from '../world/world.js'
-import { blocksToVoxels, type ChunkLike } from '../world/liveChunk.js'
+import { blocksToVoxels, chunkBiomes, type ChunkLike } from '../world/liveChunk.js'
 import { createItemCodec, type ItemCodec, type ItemStack } from '../world/items.js'
 import {
   containerSlotToHotbar,
@@ -474,7 +474,8 @@ export class LiveMode {
         const chunk = new this.Chunk({ minY: LIVE_MIN_Y, worldHeight: LIVE_WORLD_HEIGHT })
         chunk.load(item.data)
         const voxels = blocksToVoxels(chunk, LIVE_WINDOW.minY, LIVE_WINDOW.height, this.opts.version)
-        s.sink.send({ type: 'chunk', cx: item.cx, cz: item.cz, cols: u8ToBase64(rleEncode(voxels)) })
+        const biomes = chunkBiomes(chunk, LIVE_WINDOW.minY, LIVE_WINDOW.height, this.opts.version)
+        s.sink.send({ type: 'chunk', cx: item.cx, cz: item.cz, cols: u8ToBase64(rleEncode(voxels)), biomes })
       } catch (err) {
         s.sink.send({ type: 'error', code: 'chunk_decode', message: (err as Error).message })
       }

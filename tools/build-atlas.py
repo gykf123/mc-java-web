@@ -41,6 +41,21 @@ ORDER = [
     "coal_ore",
     "iron_ore",
     "snow",
+    "deepslate",
+    "tuff",
+    "diorite",
+    "andesite",
+    "granite",
+    "copper_ore",
+    "lava",
+    "sandstone",
+    "clay",
+    "mossy_cobblestone",
+    "stone_bricks",
+    "ice",
+    "obsidian",
+    "gold_ore",
+    "diamond_ore",
 ]
 
 # 槽位名 -> 上游仓库内的相对路径
@@ -62,7 +77,36 @@ MAP = {
     "coal_ore": "default/default_mineral_coal.png",
     "iron_ore": "default/default_mineral_iron.png",
     "snow": "default/default_snow.png",
+    # 以下 15 项：Pixel Perfection 无对应贴图时，用同包内相近贴图调色改编（CC-BY-SA 4.0 允许）
+    "deepslate": "default/default_stone.png",
+    "tuff": "default/default_gravel.png",
+    "diorite": "default/default_clay.png",
+    "andesite": "default/default_stone.png",
+    "granite": "default/default_dirt.png",
+    "copper_ore": "default/default_mineral_copper.png",
+    "lava": "default/default_lava_source_animated.png",
+    "sandstone": "default/default_sand.png",
+    "clay": "default/default_clay.png",
+    "mossy_cobblestone": "default/default_mossycobble.png",
+    "stone_bricks": "default/default_stone_brick.png",
+    "ice": "default/default_ice.png",
+    "obsidian": "default/default_obsidian.png",
+    "gold_ore": "default/default_mineral_gold.png",
+    "diamond_ore": "default/default_mineral_diamond.png",
 }
+
+# 调色改编：槽位名 -> (r, g, b) 乘数（基于 MAP 里的源贴图）
+TINT = {
+    "deepslate": (0.55, 0.55, 0.62),
+    "tuff": (0.78, 0.82, 0.76),
+    "diorite": (1.12, 1.12, 1.12),
+    "andesite": (1.12, 1.12, 1.14),
+    "granite": (1.18, 0.95, 0.88),
+    "sandstone": (0.93, 0.92, 0.88),
+}
+
+# 透明底覆盖层，需叠在石头底上
+ORE_OVERLAYS = ("coal_ore", "iron_ore", "copper_ore", "gold_ore", "diamond_ore")
 
 TILE = 16
 COLS = 16
@@ -110,10 +154,25 @@ def build(raw_dir, out_path):
             # 需叠在 dirt 上才是完整的草方块侧面
             base = Image.open(os.path.join(raw_dir, "dirt.png")).convert("RGBA")
             img = Image.alpha_composite(base, img)
-        if name in ("coal_ore", "iron_ore"):
+        if name in ORE_OVERLAYS:
             # 矿石贴图同样是透明底 + 矿点覆盖层，需叠在 stone 上
             base = Image.open(os.path.join(raw_dir, "stone.png")).convert("RGBA")
             img = Image.alpha_composite(base, img)
+        if name in TINT:
+            mr, mg, mb = TINT[name]
+            r, g, b, a = img.split()
+            r = r.point(lambda v: max(0, min(255, int(v * mr))))
+            g = g.point(lambda v: max(0, min(255, int(v * mg))))
+            b = b.point(lambda v: max(0, min(255, int(v * mb))))
+            img = Image.merge("RGBA", (r, g, b, a))
+        if name == "sandstone":
+            # 加水平层理，与沙子区分
+            px = img.load()
+            for y in range(TILE):
+                if y % 4 == 0:
+                    for x in range(TILE):
+                        r, g, b, a = px[x, y]
+                        px[x, y] = (max(0, r - 12), max(0, g - 12), max(0, b - 12), a)
         col, row = i % COLS, i // COLS
         atlas.paste(img, (col * TILE, row * TILE))
         print("%-12s -> col %2d row %d" % (name, col, row))

@@ -56,7 +56,7 @@ export type ServerMessage =
       motd: string
       notice: string
     }
-  | { type: 'chunk'; cx: number; cz: number; cols: string }
+  | { type: 'chunk'; cx: number; cz: number; cols: string; biomes?: string[] }
   | { type: 'players'; players: RemotePlayer[] }
   | { type: 'player_move'; player: RemotePlayer }
   | { type: 'player_leave'; id: string }

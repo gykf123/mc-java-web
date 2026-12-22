@@ -15,6 +15,7 @@
 
 - **浏览器即客户端**：WebGL2 渲染，区块网格化（相邻面剔除 + 按区块合并）在 Web Worker 中完成，图集纹理最近邻采样。
 - **真实 16x16 方块贴图**：图集来自开源贴图包 [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0），**不使用任何 Mojang 官方素材**；可用 `tools/build-atlas.py` 从上游重新生成（见[贴图来源与许可](#贴图来源与许可)）。
+- **F3 调试面板**：显示坐标 / 区块坐标 / 朝向 / 当前 biome / 目标方块 id 与名称，方便核对客户端渲染与服务器实际地形是否一致。
 - **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
 - **触屏可玩（iPad / 平板）**：`pointer: coarse` 自动启用（或 URL 加 `?touch=1` 强制）：左侧虚拟摇杆移动、右侧滑动转视角、点按挖掘 / 长按放置、跳 / 潜 / 聊按钮、点选快捷栏。
 - **为移动设备调过的性能**：网格重建请求去重合并 + 8ms 时间预算分批（初始 49 区块的 245 次网格化降到 77 次）；触屏设备像素比上限 1.25、默认视距 2（可用 `?dpr=` 覆盖）。
@@ -264,6 +265,11 @@ A：检查 `plugins/McWebRelay/config.yml` 的 `allowed-origins` 是否包含你
 **Q：VPS 连不上 MC 服务器？**
 A：先跑 `bash scripts/probe-outbound.sh` 探测出站 TCP；若商家封端口，改用离线演示模式或 Paper 插件形态。
 
+**Q：渲染出来的地形 / 方块和服务器实际不一致？**
+A：按 F3 看坐标、区块坐标与 biome，再用 `node gateway/scripts/verify-chunk-decode.mjs` 抽查同一位置的真实方块 id。
+若 id 对得上但外观不同，多半是该方块名未覆盖被降级为石头（见[方块覆盖与降级策略](#方块覆盖与降级策略)）；
+植物类方块目前不渲染，属于已知限制。
+
 ---
 
 ## 测试
@@ -340,14 +346,31 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 
 ## 贴图来源与许可
 
-前端方块图集 `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，每格 16x16）由
+前端方块图集 `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，每格 16x16，共 32 槽位）由
 [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection) 合成，
 作者 Hugh "XSSheep" Rutland，许可 **CC-BY-SA 4.0**（署名与相同方式共享）。
 
 - 本项目**不包含、不分发**任何 Mojang 官方素材。
+- 32 个槽位中，前 17 个直接取上游同名贴图；后 15 个（`deepslate` / `tuff` / `diorite` / `andesite` / `granite` / `copper_ore` / `lava` / `sandstone` / `clay` / `mossy_cobblestone` / `stone_bricks` / `ice` / `obsidian` / `gold_ore` / `diamond_ore`）上游无完全对应贴图，按 CC-BY-SA 4.0 允许的方式用同包内相近贴图调色改编（映射与调色系数见 `tools/build-atlas.py` 的 `MAP` / `TINT` / `ORE_OVERLAYS`）。
 - 图集可复现：`python3 tools/build-atlas.py`（需 Python 3 + Pillow；默认下载上游原始贴图到 `.cache/texpack/raw` 再合成，`--no-download` 复用已有原始贴图）。
 - 图集槽位顺序必须与 `frontend/src/world/blocks.ts` 的 `TILE_NAMES` 一致，`frontend/tests/atlasPack.test.ts` 会校验图集尺寸、槽位数量与透明通道。
 - 署名与许可全文见 `frontend/public/textures/CREDITS.txt`（随构建产物一起发布）。
+
+---
+
+## 方块覆盖与降级策略
+
+网关把服务端区块调色板里的方块名映射到前端渲染 id（`gateway/src/world/liveChunk.ts` 的 `NAME_TO_ID`），
+目前覆盖 31 种方块（id 0..30）：空气、石头、泥土、草方块、沙子、水、原木、树叶、木板、玻璃、圆石、基岩、
+砂砾、煤矿石、铁矿石、雪、深板岩、凝灰岩、闪长岩、安山岩、花岗岩、铜矿石、熔岩、砂岩、粘土、
+苔石、石砖、冰、黑曜石、金矿石、钻石矿石。
+
+- **未覆盖的方块名不会报错**，而是降级为石头（id 1）渲染，并在网关日志里计数；
+  实测真实 1.21.4 服务器 9 个区块 884736 个方块中，降级项只剩 `lapis_ore`（80 个）。
+- 植物 / 草 / 花 / 火把 / 铁轨 / 红石等非完整方块目前映射为空气（不渲染），
+  栅栏 / 门 / 告示牌 / 墙 / 楼梯 / 台阶映射为木板，`magma_block` → 熔岩，`bubble_column` → 水。
+- 核对方法：`node gateway/scripts/verify-chunk-decode.mjs <host> <port> <version> <username>`
+  会连真实服务器、解码区块、打印 biome 与抽查列的真实方块 id；游戏内按 F3 可对照坐标 / 区块 / biome。
 
 ---
 

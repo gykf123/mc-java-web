@@ -98,6 +98,11 @@ export class World {
     return this.dirty.has(chunkKey(cx, cz))
   }
 
+  /** 离线演示世界：每个 16 格高 section 固定为 plains（与 F3 面板协议一致） */
+  biomes(_cx: number, _cz: number): string[] {
+    return Array.from({ length: Math.floor(WORLD_HEIGHT / 16) }, () => 'plains')
+  }
+
   /** 卸载远离玩家且改动的区块（释放内存；离线演示小世界，仅用于防止无界增长） */
   unloadFar(centerCx: number, centerCz: number, keepRadius: number): number {
     let n = 0

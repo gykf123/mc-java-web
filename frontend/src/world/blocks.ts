@@ -22,6 +22,21 @@ export const TILE_NAMES = [
   'coal_ore',
   'iron_ore',
   'snow',
+  'deepslate',
+  'tuff',
+  'diorite',
+  'andesite',
+  'granite',
+  'copper_ore',
+  'lava',
+  'sandstone',
+  'clay',
+  'mossy_cobblestone',
+  'stone_bricks',
+  'ice',
+  'obsidian',
+  'gold_ore',
+  'diamond_ore',
 ] as const
 export type TileName = (typeof TILE_NAMES)[number]
 
@@ -61,6 +76,21 @@ const defs: BlockDef[] = [
   { id: 13, name: 'coal_ore', label: '煤矿石', solid: true, opaque: true, top: 'coal_ore', side: 'coal_ore', bottom: 'coal_ore' },
   { id: 14, name: 'iron_ore', label: '铁矿石', solid: true, opaque: true, top: 'iron_ore', side: 'iron_ore', bottom: 'iron_ore' },
   { id: 15, name: 'snow', label: '雪块', solid: true, opaque: true, top: 'snow', side: 'snow', bottom: 'snow' },
+  { id: 16, name: 'deepslate', label: '深板岩', solid: true, opaque: true, top: 'deepslate', side: 'deepslate', bottom: 'deepslate' },
+  { id: 17, name: 'tuff', label: '凝灰岩', solid: true, opaque: true, top: 'tuff', side: 'tuff', bottom: 'tuff' },
+  { id: 18, name: 'diorite', label: '闪长岩', solid: true, opaque: true, top: 'diorite', side: 'diorite', bottom: 'diorite' },
+  { id: 19, name: 'andesite', label: '安山岩', solid: true, opaque: true, top: 'andesite', side: 'andesite', bottom: 'andesite' },
+  { id: 20, name: 'granite', label: '花岗岩', solid: true, opaque: true, top: 'granite', side: 'granite', bottom: 'granite' },
+  { id: 21, name: 'copper_ore', label: '铜矿石', solid: true, opaque: true, top: 'copper_ore', side: 'copper_ore', bottom: 'copper_ore' },
+  { id: 22, name: 'lava', label: '熔岩', solid: false, opaque: false, liquid: true, top: 'lava', side: 'lava', bottom: 'lava' },
+  { id: 23, name: 'sandstone', label: '砂岩', solid: true, opaque: true, top: 'sandstone', side: 'sandstone', bottom: 'sandstone' },
+  { id: 24, name: 'clay', label: '粘土', solid: true, opaque: true, top: 'clay', side: 'clay', bottom: 'clay' },
+  { id: 25, name: 'mossy_cobblestone', label: '苔石', solid: true, opaque: true, top: 'mossy_cobblestone', side: 'mossy_cobblestone', bottom: 'mossy_cobblestone' },
+  { id: 26, name: 'stone_bricks', label: '石砖', solid: true, opaque: true, top: 'stone_bricks', side: 'stone_bricks', bottom: 'stone_bricks' },
+  { id: 27, name: 'ice', label: '冰', solid: true, opaque: false, cutout: true, top: 'ice', side: 'ice', bottom: 'ice' },
+  { id: 28, name: 'obsidian', label: '黑曜石', solid: true, opaque: true, top: 'obsidian', side: 'obsidian', bottom: 'obsidian' },
+  { id: 29, name: 'gold_ore', label: '金矿石', solid: true, opaque: true, top: 'gold_ore', side: 'gold_ore', bottom: 'gold_ore' },
+  { id: 30, name: 'diamond_ore', label: '钻石矿石', solid: true, opaque: true, top: 'diamond_ore', side: 'diamond_ore', bottom: 'diamond_ore' },
 ]
 
 export const BLOCKS: ReadonlyMap<number, BlockDef> = new Map(defs.map((d) => [d.id, d]))

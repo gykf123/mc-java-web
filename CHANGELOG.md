@@ -19,7 +19,9 @@
 
 - **真实 16x16 方块贴图 atlas**：前端不再用程序化色块，改为开源贴图包
   [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0）合成的
-  `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，17 个槽位）。
+  `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，32 个槽位）。
+  后 15 个槽位（深板岩 / 凝灰岩 / 闪长岩 / 安山岩 / 花岗岩 / 铜矿石 / 熔岩 / 砂岩 / 粘土 / 苔石 / 石砖 / 冰 / 黑曜石 / 金矿石 / 钻石矿石）
+  为同包内相近贴图调色改编（CC-BY-SA 4.0 允许，映射见 `CREDITS.txt`）。
   新增 `frontend/src/textures/atlas.ts`（加载 + 最近邻采样 + 失败回退）、`frontend/tests/atlasPack.test.ts`（5 项）、
   `tools/build-atlas.py`（从上游下载并合成，可复现）、`frontend/public/textures/CREDITS.txt`（署名与许可）。
   不使用任何 Mojang 官方素材。
@@ -34,6 +36,13 @@
   `player_info` 的 `chat_session` 按 option 解析，`player_chat` 按 1.20.4 实测布局解析。
 - **快捷栏完全由服务器背包协议驱动**：前端不再硬编码新手物品，物品栏来自 `window_items` / `set_slot` /
   `set_cursor_item`；服务器没给物品就显示空手。仅离线演示模式显示并标注「演示物品」。
+- **方块调色板扩展（16 → 31 种）**：新增深板岩 / 凝灰岩 / 闪长岩 / 安山岩 / 花岗岩 / 铜矿石 / 熔岩 /
+  砂岩 / 粘土 / 苔石 / 石砖 / 冰 / 黑曜石 / 金矿石 / 钻石矿石；`NAME_TO_ID` 重写（植物→空气、
+  `magma_block`→熔岩、`bubble_column`→水、栅栏/门/告示牌/墙/楼梯/台阶→木板、`deepslate_*_ore` 映射）。
+  连真实 1.21.4 服务器核对 9 区块 884736 方块：被降级为石头的未知方块从 16 万降到仅 `lapis_ore` 80 个。
+- **出生地形核对**：`gateway/scripts/verify-chunk-decode.mjs` 修好（无 spawn 时取首区块中心、从该列最高非空气方块向下抽查、
+  打印 biome）；实测首区块 (2,-42) 中心列 y=68 grass_block→3、y=67..65 dirt→2、y=64..61 stone→1，biome 全 section 为 `river`。
+- **F3 调试面板新增 biome**：显示当前所在区块的 biome（缺失时显示「未知」）。
 
 ### 安全
 

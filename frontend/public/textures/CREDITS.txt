@@ -28,3 +28,21 @@ gravel       = default_gravel.png
 coal_ore     = default_mineral_coal.png
 iron_ore     = default_mineral_iron.png
 snow         = default_snow.png
+
+以下 15 项（槽位 17..31）在 Pixel Perfection 中无完全对应贴图，按 CC-BY-SA 4.0 允许的
+方式用同包内相近贴图调色改编（脚本 tools/build-atlas.py 的 MAP / TINT / ORE_OVERLAYS）：
+deepslate        = default_stone.png（压暗偏蓝）
+tuff             = default_gravel.png（偏灰绿）
+diorite          = default_clay.png（提亮）
+andesite         = default_stone.png（提亮）
+granite          = default_dirt.png（偏红）
+copper_ore       = default_mineral_copper.png（叠在石头底上）
+lava             = default_lava_source_animated.png（第 1 帧）
+sandstone        = default_sand.png（压暗 + 层理）
+clay             = default_clay.png
+mossy_cobblestone= default_mossycobble.png
+stone_bricks     = default_stone_brick.png
+ice              = default_ice.png
+obsidian         = default_obsidian.png
+gold_ore         = default_mineral_gold.png（叠在石头底上）
+diamond_ore      = default_mineral_diamond.png（叠在石头底上）

@@ -22,6 +22,8 @@ const renderer = new Renderer(canvas)
 
 /** 本地体素缓存：区块坐标 -> 16*128*16 的方块 id */
 const voxels = new Map<string, Uint8Array>()
+/** 每个区块的 section 级 biome 名（来自网关 chunk 消息的 biomes 字段，用于 F3 核对） */
+const chunkBiomes = new Map<string, string[]>()
 /** 已向网关请求但尚未收到的区块，避免重复请求 */
 const pendingChunks = new Set<string>()
 /** 远程玩家（含演示机器人）最新状态，渲染前做插值 */
@@ -105,6 +107,7 @@ function unloadChunk(cx: number, cz: number): void {
   const k = chunkKey(cx, cz)
   if (!voxels.has(k)) return
   voxels.delete(k)
+  chunkBiomes.delete(k)
   pendingChunks.delete(k)
   renderer.removeChunk(cx, cz)
   worker?.postMessage({ type: 'remove', cx, cz } satisfies WorkerIn)
@@ -146,6 +149,7 @@ function onServerMessage(msg: ServerMessage): void {
       worldReady = true
       // 新一轮会话：旧世界的体素与网格全部作废
       voxels.clear()
+      chunkBiomes.clear()
       pendingChunks.clear()
       remotePlayers.clear()
       renderer.clearChunks()
@@ -187,6 +191,7 @@ function onServerMessage(msg: ServerMessage): void {
         break
       }
       voxels.set(k, data)
+      if (msg.biomes && msg.biomes.length) chunkBiomes.set(k, msg.biomes)
       ensureWorker().postMessage({ type: 'chunk', cx: msg.cx, cz: msg.cz, cols: msg.cols } satisfies WorkerIn)
       // 区块晚到：玩家可能已经嵌进地形（例如服务器传送后才收到区块），向上脱困
       if (controls?.isEmbedded()) {
@@ -304,6 +309,7 @@ function teardownSession(): void {
   client = null
   worldReady = false
   voxels.clear()
+  chunkBiomes.clear()
   pendingChunks.clear()
   remotePlayers.clear()
   renderer.clearChunks()
@@ -468,11 +474,16 @@ function update(dt: number): void {
     const dir = ['北 (-Z)', '东 (+X)', '南 (+Z)', '西 (-X)']
     const yawNorm = ((p.yaw % 360) + 360) % 360
     const facing = dir[Math.round(yawNorm / 90) % 4]
+    const pcx = Math.floor(p.x / CHUNK_SIZE)
+    const pcz = Math.floor(p.z / CHUNK_SIZE)
+    const biomeList = chunkBiomes.get(chunkKey(pcx, pcz))
+    const sectionIdx = Math.floor((Math.floor(p.y) - chunkBaseY) / 16)
+    const biome = biomeList && sectionIdx >= 0 && sectionIdx < biomeList.length ? biomeList[sectionIdx] : '未知'
     hud.setDebug([
       `Minecraft Java Web ${mode === 'offline' ? '离线演示模式（非真实服务器连接）' : mode === 'paper' ? `Paper 插件中继（真实服务器，baseY=${chunkBaseY}）` : '真实服务器模式'}`,
       `${Math.round(s.fps)} fps / ${s.frameMs} ms  · 首帧 ${firstFrameMs ? Math.round(firstFrameMs - bootAt) : '-'} ms  · 首网格 ${s.firstMeshMs !== null ? Math.round(s.firstMeshMs) : '-'} ms`,
       `XYZ: ${p.x.toFixed(3)} / ${p.y.toFixed(3)} / ${p.z.toFixed(3)}`,
-      `Block: ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}  · Chunk: ${Math.floor(p.x / 16)} ${Math.floor(p.z / 16)}`,
+      `Block: ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}  · Chunk: ${Math.floor(p.x / 16)} ${Math.floor(p.z / 16)}  · Biome: ${biome}`,
       `朝向: ${facing} (yaw ${Math.round(yawNorm)}°, pitch ${Math.round(p.pitch)}°)`,
       `视距: ${renderRadius} 区块  · 已加载 ${voxels.size} 区块  · GPU 网格 ${renderer.chunkCount()}  · 玩家 ${remotePlayers.size}`,
       `draw calls ${s.drawCalls} · tris ${s.triangles} · geometries ${s.geometries} · textures ${s.textures}`,
@@ -495,6 +506,14 @@ let freezeSince = 0
   get worldReady() { return worldReady },
   get mode() { return mode },
   get chunkCount() { return voxels.size },
+  /** 当前玩家所在区块的 section 级 biome 名（F3 核对用） */
+  get biome() {
+    const p = controls?.pose
+    if (!p) return null
+    const list = chunkBiomes.get(chunkKey(Math.floor(p.x / CHUNK_SIZE), Math.floor(p.z / CHUNK_SIZE)))
+    const idx = Math.floor((Math.floor(p.y) - chunkBaseY) / 16)
+    return list && idx >= 0 && idx < list.length ? list[idx] : null
+  },
   /** 只读方块查询，供 E2E 断言放置/破坏是否生效 */
   getBlock: (x: number, y: number, z: number) => getBlock(x, y, z),
   /** 供 E2E 在无指针锁定的无头环境里复现“瞄准→破坏/放置”流程 */

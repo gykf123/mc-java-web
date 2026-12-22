@@ -201,7 +201,7 @@ export class OfflineMode {
 
   private pushChunk(s: Session, cx: number, cz: number): void {
     s.known.add(`${cx},${cz}`)
-    s.sink.send({ type: 'chunk', cx, cz, cols: this.world.serializeChunk(cx, cz) })
+    s.sink.send({ type: 'chunk', cx, cz, cols: this.world.serializeChunk(cx, cz), biomes: this.world.biomes(cx, cz) })
   }
 
   private sendAround(s: Session): void {

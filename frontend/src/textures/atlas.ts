@@ -31,6 +31,11 @@ const noiseTile = (r: number, g: number, b: number, amp: number, _seed: number):
   return shade(r, g, b, d)
 }
 
+const oreTile = (r: number, g: number, b: number, seed: number): Painter => (x, y, rnd) => {
+  const base = shade(127, 127, 127, (rnd(x, y) - 0.5) * 24)
+  return hash2(x, y, seed) > 0.78 ? shade(r, g, b, (rnd(x, y) - 0.5) * 18) : base
+}
+
 const PAINTERS: Record<TileName, Painter> = {
   stone: noiseTile(127, 127, 127, 26, 1),
   dirt: noiseTile(134, 96, 67, 22, 2),
@@ -101,6 +106,40 @@ const PAINTERS: Record<TileName, Painter> = {
     return ore ? shade(206, 168, 132, (rnd(x, y) - 0.5) * 18) : base
   },
   snow: noiseTile(240, 246, 250, 12, 9),
+  deepslate: noiseTile(80, 80, 84, 22, 11),
+  tuff: noiseTile(108, 109, 104, 26, 12),
+  diorite: noiseTile(190, 190, 192, 30, 13),
+  andesite: noiseTile(136, 136, 138, 26, 14),
+  granite: noiseTile(154, 106, 90, 26, 15),
+  copper_ore: oreTile(196, 116, 78, 41),
+  lava: (x, y, rnd) => {
+    const wave = Math.sin(x * 0.8 + y * 1.1) * 16
+    return shade(214, 96, 22, wave + (rnd(x, y) - 0.5) * 18)
+  },
+  sandstone: (x, y, rnd) => {
+    const band = y % 5 === 0 ? -18 : y % 5 === 4 ? -8 : 0
+    return shade(216, 202, 152, band + (rnd(x, y) - 0.5) * 14)
+  },
+  clay: noiseTile(158, 164, 176, 14, 16),
+  mossy_cobblestone: (x, y, rnd) => {
+    const cell = hash2(Math.floor(x / 4), Math.floor(y / 4), 7)
+    const d = (cell - 0.5) * 46 + (rnd(x, y) - 0.5) * 14
+    if (hash2(x, y, 71) > 0.72) return shade(84, 122, 62, d * 0.6)
+    return shade(122, 122, 122, d)
+  },
+  stone_bricks: (x, y, rnd) => {
+    const row = Math.floor(y / 8)
+    const seamY = y % 8 === 0 ? -30 : 0
+    const seamX = (x + row * 8) % 16 === 0 ? -24 : 0
+    return shade(124, 124, 126, seamY + seamX + (rnd(x, y) - 0.5) * 14)
+  },
+  ice: (x, y, rnd) => {
+    const streak = Math.sin((x + y) * 0.7) * 14
+    return shade(150, 196, 240, streak + (rnd(x, y) - 0.5) * 10, 200)
+  },
+  obsidian: noiseTile(24, 20, 38, 18, 17),
+  gold_ore: oreTile(238, 200, 74, 53),
+  diamond_ore: oreTile(96, 226, 220, 61),
 }
 
 /** 生成图集像素数据（RGBA），纯函数便于单测 */
