@@ -34,6 +34,8 @@ interface FaceDef {
   normal: [number, number, number]
   /** 该面使用方块的哪个贴图 */
   tile: 'top' | 'side' | 'bottom'
+  /** 面内两个切向轴（0=x,1=y,2=z），用于环境光遮蔽采样 */
+  tangents: [number, number]
 }
 
 // 顶点顺序已按右手系逆时针（外侧可见）推导，避免背面剔除把面吃掉
@@ -45,6 +47,7 @@ export const FACES: FaceDef[] = [
     shade: 0.8,
     normal: [1, 0, 0],
     tile: 'side',
+    tangents: [1, 2],
   },
   {
     dir: [-1, 0, 0],
@@ -53,6 +56,7 @@ export const FACES: FaceDef[] = [
     shade: 0.72,
     normal: [-1, 0, 0],
     tile: 'side',
+    tangents: [1, 2],
   },
   {
     dir: [0, 1, 0],
@@ -61,6 +65,7 @@ export const FACES: FaceDef[] = [
     shade: 1,
     normal: [0, 1, 0],
     tile: 'top',
+    tangents: [0, 2],
   },
   {
     dir: [0, -1, 0],
@@ -69,6 +74,7 @@ export const FACES: FaceDef[] = [
     shade: 0.55,
     normal: [0, -1, 0],
     tile: 'bottom',
+    tangents: [0, 2],
   },
   {
     dir: [0, 0, 1],
@@ -77,6 +83,7 @@ export const FACES: FaceDef[] = [
     shade: 0.88,
     normal: [0, 0, 1],
     tile: 'side',
+    tangents: [0, 1],
   },
   {
     dir: [0, 0, -1],
@@ -85,6 +92,7 @@ export const FACES: FaceDef[] = [
     shade: 0.66,
     normal: [0, 0, -1],
     tile: 'side',
+    tangents: [0, 1],
   },
 ]
 
@@ -118,6 +126,7 @@ function pushFace(
   by: number,
   bz: number,
   def: BlockDef,
+  ao: number[],
 ): void {
   const base = out.positions.length / 3
   const [u0, v0, u1, v1] = tileUV(tileNameOf(def, face.tile))
@@ -127,10 +136,63 @@ function pushFace(
     out.normals.push(face.normal[0], face.normal[1], face.normal[2])
     const uv = face.uvs[i]
     out.uvs.push(u0 + (u1 - u0) * uv[0], v0 + (v1 - v0) * uv[1])
-    out.colors.push(face.shade, face.shade, face.shade)
+    const shade = face.shade * ao[i]
+    out.colors.push(shade, shade, shade)
   }
-  out.indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  // AO 各向异性修正：对角线连接较亮的两个顶点，避免暗角被拉成一条长边
+  if (ao[0] + ao[2] > ao[1] + ao[3]) {
+    out.indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  } else {
+    out.indices.push(base, base + 1, base + 3, base + 1, base + 2, base + 3)
+  }
   out.faces++
+}
+
+/** AO 亮度等级：0 = 三面被挡（最暗）… 3 = 无遮挡 */
+const AO_BRIGHTNESS = [0.5, 0.68, 0.84, 1]
+
+/** 参与 AO 遮挡的方块：空气与水不遮挡 */
+function occludes(id: number): boolean {
+  return id !== AIR && id !== WATER
+}
+
+/** 复用的 AO 结果数组，避免每个面都分配 */
+const aoScratch = [1, 1, 1, 1]
+
+/**
+ * 顶点环境光遮蔽（Minecraft 风格）：对面上每个顶点，检查面外侧的
+ * 两个侧邻 + 一个角邻是否被不透明方块占据，得到 0..3 级亮度。
+ */
+export function computeAO(getBlock: GetBlock, wx: number, wy: number, wz: number, face: FaceDef): number[] {
+  const [t1, t2] = face.tangents
+  const bx = wx + face.dir[0]
+  const by = wy + face.dir[1]
+  const bz = wz + face.dir[2]
+  const p = [bx, by, bz]
+  for (let i = 0; i < 4; i++) {
+    const c = face.corners[i]
+    const s1 = c[t1] === 1 ? 1 : -1
+    const s2 = c[t2] === 1 ? 1 : -1
+    p[0] = bx
+    p[1] = by
+    p[2] = bz
+    p[t1] += s1
+    const side1 = occludes(getBlock(p[0], p[1], p[2])) ? 1 : 0
+    p[0] = bx
+    p[1] = by
+    p[2] = bz
+    p[t2] += s2
+    const side2 = occludes(getBlock(p[0], p[1], p[2])) ? 1 : 0
+    p[0] = bx
+    p[1] = by
+    p[2] = bz
+    p[t1] += s1
+    p[t2] += s2
+    const corner = occludes(getBlock(p[0], p[1], p[2])) ? 1 : 0
+    const level = side1 && side2 ? 0 : 3 - (side1 + side2 + corner)
+    aoScratch[i] = AO_BRIGHTNESS[level]
+  }
+  return aoScratch
 }
 
 /** 水是液体方块：只渲染顶面与侧面（底面不可见），并整体略微下沉避免与地面 z-fighting */
@@ -186,7 +248,7 @@ export function meshChunk(cx: number, cz: number, getBlock: GetBlock): MeshData 
           const nId = getBlock(wx + face.dir[0], y + face.dir[1], wz + face.dir[2])
           if (shouldCull(id, nId)) continue
           if (isWater) pushWaterFace(target, face, x, y, z, def)
-          else pushFace(target, face, x, y, z, def)
+          else pushFace(target, face, x, y, z, def, computeAO(getBlock, wx, y, wz, face))
         }
       }
     }

@@ -15,7 +15,7 @@
 | 1 | VPS 出站可达前提下，能连真实 MC Java 1.20.x 并进入世界；否则离线演示模式完整可用且显著标注 | ✅ | 离线演示模式完整可用（E2E 17/17）。**真实链路已验收**：Cloudflare 命名隧道 `wss://<tunnel-host>/ws` → 本机 Node 网关 → 真实 1.21.4 离线模式服务器，进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置均通过，iPad Safari 真机可玩。自有 VPS + 自定义域名部署仍 ⏳ 待用户提供 |
 | 2 | 可移动、看向、挖掘/放置方块、聊天、看到其他实体 | ✅ | E2E：W 前进 2.79 格、重力落地、射线命中 (8,72,11)、破坏/放置同步、T 聊天回环；离线世界有 1 个机器人实体（盒子人 + 名牌） |
 | 3 | 1080p 平均 FPS ≥60，无明显内存泄漏，VPS 资源占用有数据 | 🟡 | 1080p 60.0 FPS（软件光栅，下限参考）；JS 堆 60MB 稳定；网关 RSS 峰值 100.9MB。**VPS 资源待补** |
-| 4 | 视觉复刻清单完成度 ≥80%，未完成项有说明 | ✅ | 见 `docs/REPLICATION.md`：加权完成度 **84%**，未完成项均标注原因 |
+| 4 | 视觉复刻清单完成度 ≥80%，未完成项有说明 | ✅ | 见 `docs/REPLICATION.md`：加权完成度 **83%**，未完成项均标注原因 |
 | 5 | 前端经 GitHub Pages 绑定 `mc.<domain>` 可访问；网关 `wss://api.<domain>`；跨域仅白名单；README 含架构/DNS/部署 | 🟡 | Pages 流水线已成功发布（默认 `github.io` 地址）；自定义域待 DNS。WSS/Nginx/证书配置与脚本全部就绪，**待 VPS + 域名** |
 | 6 | 仓库零密钥，两条 Actions 流水线均为绿色 | ✅ | 仓库无密钥（`.env` 已忽略，扫描无命中）；Pages 流水线 success；Gateway 流水线 success（preflight 检测到无 Secrets，按设计跳过部署并输出 warning） |
 | 7 | **Paper 插件形态中继**：jar 放入 `plugins/` 即部署；控制台打印在线体验链接；构建/安装/配置写入 README | ✅ | 本地真实 Paper 1.20.4 (build 499) 加载 `McWebRelay-0.1.0.jar`，控制台打印中继端点与体验链接；**纯协议中继**：插件进程内真实 TCP 登录，服务端日志出现具名玩家 `joined the game` / `logged in with entity id`；`scripts/test-paper-relay.mjs` 12/12 PASS；`frontend/e2e/paper-frontend.mjs` 进入世界→移动→挖掘→放置→聊天 PASS（临时实例，验收后已停止）。多会话 TPS 影响未测 |
@@ -78,7 +78,7 @@
 | 正版 Microsoft 登录 | ❌ | 高难度可选项，需在网关侧实现 device-code 流程与 token 管理；本轮未做。离线模式已满足必须项 |
 | 自动断线重连（指数退避） | ❌ | 当前只有手动「重新连接」。后续在 `client.ts` 加重连状态机 |
 | Tab 键绑定玩家列表 | ❌ | `hud.togglePlayerList()` 已实现但未接键（避免与浏览器 Tab 焦点冲突，需 `preventDefault`） |
-| 平滑光照 / 阴影 / AO | ❌ | 当前为 6 面固定 shade（原版「简单光照」）。见 `docs/REPLICATION.md` |
+| 平滑光照 / 阴影 / AO | 🟡 | 已实现**顶点 AO**（4 档亮度 + 对角线翻转，`mesher.ts: computeAO`）；未实现原版 27 邻域天空光/方块光传播（无光照等级、无洞穴变暗、无火把光）。见 `docs/REPLICATION.md` |
 | 日月 / 昼夜循环 / 云 | ❌ | 天空为静态渐变球 |
 | 第一人称手臂 / 挥动动画 / 破坏裂纹 / 粒子 | ❌ | 未实现；`held` 仅显示快捷栏物品图标 |
 | 音效 | ❌ | 仓库零二进制资源约束下未引入音频 |
@@ -91,8 +91,8 @@
 ## 4. 已执行的验证命令与结果
 
 ```text
-# 前端单测（4 个文件 / 35 项）
-npx vitest run          → Test Files 4 passed (4) / Tests 35 passed (35)
+# 前端单测（8 个文件 / 65 项）
+npx vitest run          → Test Files 8 passed (8) / Tests 65 passed (65)
 
 # 前端类型检查
 npx tsc --noEmit        → exit 0
@@ -107,6 +107,8 @@ npm run e2e             → 17/17 PASS（含移动/挖掘/放置/聊天/F3/零�
 npm run bench           → 1080p 首屏 232ms / 60.0 FPS / 60MB 堆；网关 RSS 100.9MB
                         （2026-12-21 复测：1080p 首屏 314ms / 38.3 FPS / 23.7MB 堆；720p 199ms / 54.7 FPS；
                           本机 load average 3.6/5 核，软件光栅下波动大，仅作下限参考）
+                        （2026-12-22 顶点 AO 后复测：1080p 首屏 363ms / 37.5 FPS / 23.2MB 堆；720p 254ms / 55.6 FPS；
+                          三角形数与 draw call 不变，AO 无性能回归）
 
 # Paper 插件构建
 mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package

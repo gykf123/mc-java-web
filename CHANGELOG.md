@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **顶点环境光遮蔽（AO）**：`frontend/src/render/mesher.ts` 新增 `computeAO()`，每个面顶点采样面外侧
+  2 个侧邻 + 1 个角邻方块，分 4 档亮度（0.5 / 0.68 / 0.84 / 1）写入顶点色；按 AO 各向异性
+  （`ao[0]+ao[2] > ao[1]+ao[3]`）翻转对角线剖分，避免明暗错位。水不参与遮挡。
+  新增 `frontend/tests/ao.test.ts`（7 项）。
+
 ### 性能
 
 - **网格重建队列（`frontend/src/render/meshQueue.ts`）**：区块到达 / 方块改动触发的重建请求去重合并，
