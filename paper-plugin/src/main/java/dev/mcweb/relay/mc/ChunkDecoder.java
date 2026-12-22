@@ -23,6 +23,10 @@ public final class ChunkDecoder {
     private ChunkDecoder() {
     }
 
+    /** 解码结果：体素 + 窗口内每个 section 的 biome 名（缺失为 {@code null}）。 */
+    public record Decoded(byte[] voxels, String[] biomes) {
+    }
+
     /**
      * @param chunkData map_chunk 的 chunkData 字段（1.20.2+ 为 buffer 类型，
      *                  长度前缀已由调用方剥掉，内容直接是各 section）
@@ -31,27 +35,31 @@ public final class ChunkDecoder {
      * @param baseY     前端窗口基座（0）
      * @param height    前端窗口高度（128）
      * @param mapper    state id → 调色板 ID
-     * @return 体素数组，索引 {@code (ly*16 + x)*16 + z}，值 0..15
+     * @param biomeNames biome 注册表（下标 = biome 全局 id），可为空列表
+     * @return 体素数组（索引 {@code (ly*16 + x)*16 + z}，值 0..15）+ 窗口内 section 的 biome 名
      */
-    public static byte[] decode(byte[] chunkData, int minY, int worldHeight,
-                                int baseY, int height, StateIdMapper mapper) {
+    public static Decoded decode(byte[] chunkData, int minY, int worldHeight,
+                                 int baseY, int height, StateIdMapper mapper,
+                                 java.util.List<String> biomeNames) {
         byte[] voxels = new byte[CHUNK_SIZE * height * CHUNK_SIZE];
+        String[] biomes = new String[height / CHUNK_SIZE];
         PacketBuf b = new PacketBuf(chunkData);
 
         int sections = worldHeight / CHUNK_SIZE;
         for (int si = 0; si < sections; si++) {
             try {
-                decodeSection(b, voxels, si, minY, baseY, height, mapper);
+                decodeSection(b, voxels, biomes, si, minY, baseY, height, mapper, biomeNames);
             } catch (RuntimeException e) {
                 throw new IllegalArgumentException("section " + si + " pos=" + b.pos()
                     + " remaining=" + b.remaining() + ": " + e.getMessage(), e);
             }
         }
-        return voxels;
+        return new Decoded(voxels, biomes);
     }
 
-    private static void decodeSection(PacketBuf b, byte[] voxels, int si, int minY,
-                                      int baseY, int height, StateIdMapper mapper) {
+    private static void decodeSection(PacketBuf b, byte[] voxels, String[] biomes, int si, int minY,
+                                      int baseY, int height, StateIdMapper mapper,
+                                      java.util.List<String> biomeNames) {
         {
             int blockCount = b.readShort();
             int sectionY = minY + si * CHUNK_SIZE;
@@ -83,18 +91,32 @@ public final class ChunkDecoder {
                 if (id > 0) fillSection(voxels, (byte) id, sectionY - baseY);
             }
 
-            // ---- biomes（不用于渲染，但必须跳过）----
+            // ---- biomes（不用于渲染，但解析出 section 中心 biome 供 F3 核对）----
             int biomeBits = b.readUnsignedByte();
+            int biomeId = -1;
             if (biomeBits == 0) {
-                b.readVarInt();
+                biomeId = b.readVarInt();
                 b.readUnsignedByte(); // 单值容器的长度前缀（恒为 0）
             } else {
+                int[] biomePalette = null;
                 if (biomeBits <= 3) { // MAX_BITS_PER_BIOME = 3，超过即直接全局调色板
                     int n = b.readVarInt();
-                    for (int i = 0; i < n; i++) b.readVarInt();
+                    biomePalette = new int[n];
+                    for (int i = 0; i < n; i++) biomePalette[i] = b.readVarInt();
                 }
                 int biomeLen = b.readVarInt();
-                b.skip(biomeLen * 8);
+                if (biomeLen > 0) {
+                    long first = b.readLong();
+                    int raw = (int) (first & ((1L << biomeBits) - 1));
+                    biomeId = biomePalette == null ? raw
+                        : (raw < biomePalette.length ? biomePalette[raw] : -1);
+                    if (biomeLen > 1) b.skip((biomeLen - 1) * 8);
+                }
+            }
+            int windowIdx = (sectionY - baseY) / CHUNK_SIZE;
+            if (biomeId >= 0 && windowIdx >= 0 && windowIdx < biomes.length) {
+                biomes[windowIdx] = biomeId < biomeNames.size()
+                    ? biomeNames.get(biomeId) : "biome#" + biomeId;
             }
         }
     }

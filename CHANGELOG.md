@@ -43,6 +43,11 @@
 - **出生地形核对**：`gateway/scripts/verify-chunk-decode.mjs` 修好（无 spawn 时取首区块中心、从该列最高非空气方块向下抽查、
   打印 biome）；实测首区块 (2,-42) 中心列 y=68 grass_block→3、y=67..65 dirt→2、y=64..61 stone→1，biome 全 section 为 `river`。
 - **F3 调试面板新增 biome**：显示当前所在区块的 biome（缺失时显示「未知」）。
+- **Paper 插件下发真实 biome**：插件在 configuration 阶段解析 `registry_data`（1.20.4 实测为单个 anonymous NBT compound，
+  key 为注册表名，value 为 `{type, value:[{name,id,element}]}`），按 `id` 建立 biome 名表，
+  随区块一起下发 8 个 section 的 biome 名，F3 在 paper 模式下显示的是服务器真实 biome。
+  新增 `mc/Nbt.java`（通用 anonymous NBT 解析）。本地 Paper 1.20.4 实测 109 个区块全部带 biome
+  （`minecraft:forest` / `minecraft:taiga`），Playwright 只读 E2E 输出 `PAPER-BIOME-PASS`。
 
 ### 安全
 

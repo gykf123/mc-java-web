@@ -147,9 +147,9 @@ public final class PlayHandler {
                     buf.skip(len);
                 }
             }
-            byte[] voxels = ChunkDecoder.decode(chunkData, c.minY(), c.worldHeight(),
-                BASE_Y, WINDOW_HEIGHT, MAPPER);
-            c.listener().onChunk(cx, cz, ChunkDecoder.encodeRle(voxels));
+            ChunkDecoder.Decoded decoded = ChunkDecoder.decode(chunkData, c.minY(), c.worldHeight(),
+                BASE_Y, WINDOW_HEIGHT, MAPPER, c.biomeNames());
+            c.listener().onChunk(cx, cz, ChunkDecoder.encodeRle(decoded.voxels()), decoded.biomes());
         } catch (RuntimeException e) {
             LOG.warning("map_chunk 解析失败 (" + cx + "," + cz + ") pos=" + buf.pos()
                 + " remaining=" + buf.remaining() + ": " + e.getMessage());

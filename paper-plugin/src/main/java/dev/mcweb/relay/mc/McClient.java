@@ -41,7 +41,7 @@ public final class McClient {
 
         void onPosition(double x, double y, double z, float yaw, float pitch);
 
-        void onChunk(int chunkX, int chunkZ, String columnsBase64);
+        void onChunk(int chunkX, int chunkZ, String columnsBase64, String[] biomes);
 
         void onBlockChange(int x, int y, int z, int paletteId);
 
@@ -104,6 +104,9 @@ public final class McClient {
     private int gameMode = 0;
     private String worldName = "world";
     private boolean readySent = false;
+
+    // biome 注册表（configuration 阶段 registry_data 下发）：registry id → 名字
+    private volatile java.util.List<String> biomeNames = java.util.List.of();
 
     // 快捷栏（容器槽 36..44）与当前选中槽，完全由服务器包驱动
     private final Slot[] hotbar = new Slot[9];
@@ -401,7 +404,41 @@ public final class McClient {
                 w.int32(id);
                 writePacket(w.toBytes());
             }
-            default -> { /* custom_payload / registry_data / tags / feature_flags 等忽略 */ }
+            case 0x05 -> handleRegistryData(buf);
+            default -> { /* custom_payload / tags / feature_flags 等忽略 */ }
+        }
+    }
+
+    /**
+     * configuration 阶段 {@code registry_data}（toClient 0x05）。
+     *
+     * <p>1.20.4 的负载是一个 anonymous NBT compound：key 为注册表名，value 为
+     * {@code {type, value}}，{@code value} 是条目列表，每个条目含
+     * {@code name}（identifier）、{@code id}（int，全局 id）与 {@code element}。</p>
+     *
+     * <p>只关心 {@code minecraft:worldgen/biome}：按 {@code id} 记录名字，
+     * 供区块解码把 biome id 还原成名字（F3 显示真实 biome）。</p>
+     */
+    private void handleRegistryData(PacketBuf buf) {
+        Object root = Nbt.parse(buf);
+        if (!(root instanceof java.util.Map<?, ?> rootMap)) return;
+        Object biomeReg = rootMap.get("minecraft:worldgen/biome");
+        if (!(biomeReg instanceof java.util.Map<?, ?> reg)) return;
+        Object value = reg.get("value");
+        if (!(value instanceof java.util.List<?> entries)) return;
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (Object o : entries) {
+            if (!(o instanceof java.util.Map<?, ?> e)) continue;
+            Object idObj = e.get("id");
+            Object nameObj = e.get("name");
+            if (!(idObj instanceof Integer id) || !(nameObj instanceof String name)) continue;
+            if (id < 0 || id > 4096) continue;
+            while (names.size() <= id) names.add("unknown");
+            names.set(id, name);
+        }
+        if (!names.isEmpty()) {
+            biomeNames = java.util.Collections.unmodifiableList(names);
+            if (DEBUG) log.accept("registry_data biome 条目 " + names.size() + " 个");
         }
     }
 
@@ -414,6 +451,7 @@ public final class McClient {
     // 供 PlayHandler 访问的内部状态
     int minY() { return minY; }
     int worldHeight() { return worldHeight; }
+    java.util.List<String> biomeNames() { return biomeNames; }
     int entityId() { return entityId; }
     int gameMode() { return gameMode; }
     String worldName() { return worldName; }

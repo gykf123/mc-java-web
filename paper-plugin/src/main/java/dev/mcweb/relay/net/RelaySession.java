@@ -351,11 +351,16 @@ public final class RelaySession implements McClient.Listener {
     }
 
     @Override
-    public void onChunk(int cx, int cz, String cols) {
+    public void onChunk(int cx, int cz, String cols, String[] biomes) {
         JsonObject out = Protocol.msg("chunk");
         out.addProperty("cx", cx);
         out.addProperty("cz", cz);
         out.addProperty("cols", cols);
+        if (biomes != null && biomes.length > 0) {
+            JsonArray arr = new JsonArray();
+            for (String name : biomes) arr.add(name == null ? "unknown" : name);
+            out.add("biomes", arr);
+        }
         send(out);
     }
 

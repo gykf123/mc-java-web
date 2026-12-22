@@ -52,7 +52,7 @@
 | 触屏适配（虚拟摇杆 / 滑动视角 / 点按挖·长按放 / 跳·潜·聊按钮 / 快捷栏点选） | ✅ | `frontend/src/input/touch.ts` + `tests/touch.test.ts`（12 项）+ `e2e/touch.mjs` 15/15 PASS（CDP 真实 touch 事件）；iPad Safari 真机待复测 |
 | 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E |
 | 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
-| F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称 |
+| F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称；paper 模式 biome 来自插件解析的 `registry_data`（本地 Paper 1.20.4 实测 `minecraft:forest`） |
 | Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；**未接入按键**（见 3 节） |
 | HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css`；**快捷栏完全由服务器背包协议驱动**（`window_items` / `set_slot` / `set_cursor_item`），服务器没给物品就显示空手；仅离线演示模式显示并标注「演示物品」 |
 | 其他玩家实体 + 名牌 | ✅ | 离线机器人；live 模式解析 `player_info`/`named_entity_spawn` |
