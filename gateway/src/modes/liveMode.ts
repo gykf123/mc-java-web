@@ -226,9 +226,10 @@ export class LiveMode {
     })
 
     client.on('named_entity_spawn', (p: { entityId: number; playerUUID: string; x: number; y: number; z: number; yaw: number; pitch: number }) => {
+      const isEntity = !p.playerUUID
       s.sink.send({
         type: 'player_move',
-        player: { id: p.playerUUID || String(p.entityId), name: p.playerUUID?.slice(0, 8) ?? 'player', x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch },
+        player: { id: p.playerUUID || String(p.entityId), name: p.playerUUID?.slice(0, 8) ?? 'player', x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, entity: isEntity },
       })
     })
 

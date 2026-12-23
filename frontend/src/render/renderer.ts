@@ -26,6 +26,8 @@ export interface RemoteAvatar {
   y: number
   z: number
   yaw: number
+  /** 非玩家实体（怪物/动物等），用不同颜色盒子区分 */
+  entity?: boolean
 }
 
 interface AvatarEntry {
@@ -59,6 +61,8 @@ export class Renderer {
   private crackStage = -1
   private readonly avatars = new Map<string, AvatarEntry>()
   private readonly avatarMats: THREE.MeshBasicMaterial[]
+  /** 非玩家实体（怪物/动物）共享材质：草绿身 / 深绿腿 / 棕头，与真人玩家区分 */
+  private readonly entityMats: THREE.MeshBasicMaterial[]
   private readonly clock = new THREE.Clock()
   private readonly stats: RenderStats
   private frames = 0
@@ -147,6 +151,13 @@ export class Renderer {
       new THREE.MeshBasicMaterial({ color: 0x3f7fbf }),
       new THREE.MeshBasicMaterial({ color: 0x2f3f6f }),
       new THREE.MeshBasicMaterial({ color: 0x3a2a1e }),
+    ]
+    // 实体模型共享材质：皮肤(脸) / 身体 / 腿 / 头顶
+    this.entityMats = [
+      new THREE.MeshBasicMaterial({ color: 0x8d9e6b }),
+      new THREE.MeshBasicMaterial({ color: 0x4e8a4a }),
+      new THREE.MeshBasicMaterial({ color: 0x355f33 }),
+      new THREE.MeshBasicMaterial({ color: 0x5c4328 }),
     ]
 
     this.stats = {
@@ -403,9 +414,9 @@ export class Renderer {
 
   // ---------- 远程玩家 ----------
 
-  /** 用简单盒子人表示其他玩家（头/身/四肢 + 名牌），与官方客户端轮廓一致 */
-  private buildAvatar(name: string): { group: THREE.Group; sprite: THREE.Sprite; texture: THREE.CanvasTexture } {
-    const [skin, cloth, pants, hair] = this.avatarMats
+  /** 用简单盒子人表示其他玩家或实体（头/身/四肢 + 名牌），与官方客户端轮廓一致 */
+  private buildAvatar(name: string, isEntity = false, label = name): { group: THREE.Group; sprite: THREE.Sprite; texture: THREE.CanvasTexture } {
+    const [skin, cloth, pants, hair] = isEntity ? this.entityMats : this.avatarMats
     const group = new THREE.Group()
     const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number): THREE.Mesh => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
@@ -434,9 +445,9 @@ export class Renderer {
       ctx.textBaseline = 'middle'
       ctx.lineWidth = 6
       ctx.strokeStyle = 'rgba(0,0,0,0.75)'
-      ctx.strokeText(name, 128, 34)
+      ctx.strokeText(label, 128, 34)
       ctx.fillStyle = '#ffffff'
-      ctx.fillText(name, 128, 34)
+      ctx.fillText(label, 128, 34)
     }
     const texture = new THREE.CanvasTexture(canvas)
     texture.magFilter = THREE.NearestFilter
@@ -461,7 +472,8 @@ export class Renderer {
         existing.tyaw = p.yaw
         continue
       }
-      const { group, sprite, texture } = this.buildAvatar(p.name)
+      const label = p.entity ? `实体 #${p.id.slice(0, 6)}` : p.name
+      const { group, sprite, texture } = this.buildAvatar(p.name, !!p.entity, label)
       group.position.set(p.x, p.y, p.z)
       group.rotation.y = (-p.yaw * Math.PI) / 180
       this.scene.add(group)
@@ -614,6 +626,7 @@ export class Renderer {
     this.clearChunks()
     this.setRemotePlayers([])
     for (const m of this.avatarMats) m.dispose()
+    for (const m of this.entityMats) m.dispose()
     this.atlas.dispose()
     this.opaqueMat.dispose()
     this.waterMat.dispose()

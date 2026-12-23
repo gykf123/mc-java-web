@@ -79,11 +79,20 @@ function setBlock(x: number, y: number, z: number, id: number): boolean {
 }
 
 const toAvatars = (): RemoteAvatar[] =>
-  [...remotePlayers.values()].map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw }))
+  [...remotePlayers.values()].map((p) => ({
+    id: p.id,
+    name: p.name,
+    x: p.x,
+    y: p.y,
+    z: p.z,
+    yaw: p.yaw,
+    entity: p.entity,
+  }))
 
 function syncAvatars(): void {
   renderer.setRemotePlayers(toAvatars())
-  hud.setPlayers([...remotePlayers.values()])
+  // Tab 玩家列表只列真人玩家，不把实体当作玩家展示
+  hud.setPlayers([...remotePlayers.values()].filter((p) => !p.entity))
 }
 
 function ensureWorker(): Worker {
@@ -208,13 +217,26 @@ function onServerMessage(msg: ServerMessage): void {
     }
     case 'player_move': {
       if (msg.player.id === selfId) break
-      remotePlayers.set(msg.player.id, msg.player)
+      // entity_teleport 不带 entity 标记时，保留此前 spawn 建立的实体身份
+      const prev = remotePlayers.get(msg.player.id)
+      remotePlayers.set(msg.player.id, { ...msg.player, entity: msg.player.entity ?? prev?.entity })
       syncAvatars()
       break
     }
     case 'player_leave': {
       remotePlayers.delete(msg.id)
       syncAvatars()
+      break
+    }
+    case 'entity_delta': {
+      // 实体的相对移动：在缓存位置上累加增量，再同步渲染
+      const p = remotePlayers.get(msg.id)
+      if (p) {
+        p.x += msg.dx
+        p.y += msg.dy
+        p.z += msg.dz
+        syncAvatars()
+      }
       break
     }
     case 'chat': {

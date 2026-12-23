@@ -8,6 +8,8 @@ export interface PlayerState {
   z: number
   yaw: number
   pitch: number
+  /** 是否为非玩家实体（怪物/动物等），用于前端区分渲染，不伪造为真人玩家 */
+  entity?: boolean
 }
 
 export interface RemotePlayer extends PlayerState {

@@ -112,5 +112,5 @@ export type InventorySlot = {
   blockId?: number
 } | null
 
-export interface PlayerState { id: string; name: string; x: number; y: number; z: number; yaw: number; pitch: number }
+export interface PlayerState { id: string; name: string; x: number; y: number; z: number; yaw: number; pitch: number; entity?: boolean }
 export interface RemotePlayer extends PlayerState { bot?: boolean }
