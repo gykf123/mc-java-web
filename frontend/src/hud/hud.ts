@@ -64,6 +64,11 @@ export class Hud {
   private readonly joinProgress = EL('div', 'join-progress')
   private debugVisible = false
   private chatOpen = false
+  /** 聊天连续重复消息折叠（如登录插件反复刷 /login 提示） */
+  private lastChatKey = ''
+  private lastChatAt = 0
+  private lastChatLine: HTMLElement | null = null
+  private lastChatCount = 1
   private toastTimer: ReturnType<typeof setTimeout> | null = null
   /** 快捷栏数据：9 槽，全部来自网关 inventory 消息；null = 空槽（服务器没给就空手） */
   private slots: (ItemStackInfo | null)[] = new Array(9).fill(null)
@@ -299,12 +304,33 @@ export class Hud {
   }
 
   addChat(from: string, text: string): void {
+    const now = Date.now()
+    const key = `${from}\u0000${text}`
+    // 8 秒内连续相同的消息（如登录插件反复提示 /login）折叠为一行计数，避免刷屏
+    if (
+      key === this.lastChatKey &&
+      now - this.lastChatAt < 8000 &&
+      this.lastChatLine &&
+      this.lastChatLine.parentElement === this.chatLog
+    ) {
+      this.lastChatCount += 1
+      const body = this.lastChatLine.querySelector('.chat-text')
+      if (body) body.textContent = ` ${text} ×${this.lastChatCount}`
+      this.lastChatAt = now
+      this.chatLog.classList.remove('faded')
+      window.setTimeout(() => this.chatLog.classList.add('faded'), 5000)
+      return
+    }
     const line = EL('div', 'chat-line')
     const who = EL('span', 'chat-from', from)
     const body = EL('span', 'chat-text', ` ${text}`)
     line.append(who, body)
     this.chatLog.append(line)
     while (this.chatLog.childElementCount > 12) this.chatLog.firstElementChild?.remove()
+    this.lastChatKey = key
+    this.lastChatAt = now
+    this.lastChatLine = line
+    this.lastChatCount = 1
     // 5 秒无新消息后淡出（悬停时 CSS 保持可见）
     this.chatLog.classList.remove('faded')
     window.setTimeout(() => this.chatLog.classList.add('faded'), 5000)
