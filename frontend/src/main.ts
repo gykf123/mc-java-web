@@ -1,506 +1,581 @@
-import { atlasDataURL, ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../textures/atlas'
-import { blockDef, type TileName } from '../world/blocks'
-import { isTouchDevice } from '../input/touch'
-import type { RemotePlayer, GatewayMode, ItemStackInfo, ServerMessage } from '../net/protocol'
+// 前端装配层：把 Renderer（GPU）、mesher Worker（网格化）、GatewayClient（WS）、
+// Controls（输入与物理）、Hud（界面）串起来，并维护一份本地体素缓存供碰撞与射线拾取使用。
+import './style.css'
+import { Renderer, type RemoteAvatar } from './render/renderer'
+import type { WorkerIn, WorkerOut } from './render/mesher.worker'
+import { GatewayClient, type ConnectionStatus } from './net/client'
+import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
+import { Controls, type RayHit } from './input/controls'
+import { TouchControls, isTouchDevice } from './input/touch'
+import { Hud } from './hud/hud'
+import { loadAtlasTexture, PACK_ATLAS_URL, createCrackTexture } from './textures/atlas'
+import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER } from './world/blocks'
+import { decodeChunkPayload, chunkKey } from './world/chunk'
 
-type InventoryMessage = Extract<ServerMessage, { type: 'inventory' }>
+const canvas = document.getElementById('viewport') as HTMLCanvasElement | null
+const hudRoot = document.getElementById('hud')
+const overlay = document.getElementById('overlay')
+if (!canvas || !hudRoot || !overlay) throw new Error('页面缺少必要的容器元素')
 
-export interface HudCallbacks {
-  onJoin: (username: string, gateway: string, viewDistance: number) => void
-  onChatSubmit: (text: string) => void
-  onChatClose: () => void
-  onRetry: () => void
-  /** 快捷栏选择变化（点按某个槽）时回调 */
-  onHotbarPick?: (index: number) => void
-  /** 触屏破坏/放置按钮回调（复用 controls.breakBlock()/placeBlock()） */
-  onBreakBlock?: () => void
-  onPlaceBlock?: () => void
+const hud = new Hud(hudRoot, overlay)
+const renderer = new Renderer(canvas)
+
+/** 本地体素缓存：区块坐标 -> 16*128*16 的方块 id */
+const voxels = new Map<string, Uint8Array>()
+/** 每个区块的 section 级 biome 名（来自网关 chunk 消息的 biomes 字段，用于 F3 核对） */
+const chunkBiomes = new Map<string, string[]>()
+/** 已向网关请求但尚未收到的区块，避免重复请求 */
+const pendingChunks = new Set<string>()
+/** 远程玩家（含演示机器人）最新状态，渲染前做插值 */
+const remotePlayers = new Map<string, PlayerState>()
+
+let client: GatewayClient | null = null
+let controls: Controls | null = null
+let touch: TouchControls | null = null
+let worker: Worker | null = null
+
+let mode: GatewayMode = 'offline' // 由 welcome 决定，仅用于界面标注
+/** Paper 插件模式的区块窗口基座（welcome.baseY）；前端把局部层当世界 y 渲染，非 0 会错位 */
+let chunkBaseY = 0
+let worldReady = false
+let renderRadius = 3
+let localHealth = 20
+let localFood = 20
+let lastMoveSentAt = 0
+let spawnPoint = { x: 0.5, y: 70, z: 0.5 }
+let selfId = ''
+const bootAt = performance.now()
+let firstFrameMs: number | null = null
+
+// 诊断用：记录 welcome / teleport 的时序，用于排查「进服卡在方块里」
+let teleportCount = 0
+let lastTeleport: { x: number; y: number; z: number; at: number } | null = null
+let welcomeAt: number | null = null
+
+/** 读世界坐标处方块；越界与未加载区块按空气处理 */
+function getBlock(x: number, y: number, z: number): number {
+  if (y < 0 || y >= WORLD_HEIGHT) return AIR
+  const cx = Math.floor(x / CHUNK_SIZE)
+  const cz = Math.floor(z / CHUNK_SIZE)
+  const data = voxels.get(chunkKey(cx, cz))
+  if (!data) return AIR
+  const lx = x - cx * CHUNK_SIZE
+  const lz = z - cz * CHUNK_SIZE
+  return data[(y * CHUNK_SIZE + lx) * CHUNK_SIZE + lz]
 }
 
-const EL = (tag: string, cls?: string, text?: string): HTMLElement => {
-  const el = document.createElement(tag)
-  if (cls) el.className = cls
-  if (text !== undefined) el.textContent = text
-  return el
+function setBlock(x: number, y: number, z: number, id: number): boolean {
+  if (y < 0 || y >= WORLD_HEIGHT) return false
+  const cx = Math.floor(x / CHUNK_SIZE)
+  const cz = Math.floor(z / CHUNK_SIZE)
+  const data = voxels.get(chunkKey(cx, cz))
+  if (!data) return false
+  const lx = x - cx * CHUNK_SIZE
+  const lz = z - cz * CHUNK_SIZE
+  const i = (y * CHUNK_SIZE + lx) * CHUNK_SIZE + lz
+  if (data[i] === id) return false
+  data[i] = id
+  return true
 }
 
-/** 用图集渲染一个方块图标（尺寸 px，像素化） */
-export function tileIcon(tile: TileName, size: number, atlasUrl: string): HTMLElement {
-  const i = tileIndex(tile)
-  const col = i % ATLAS_COLS
-  const row = Math.floor(i / ATLAS_COLS)
-  const scale = size / ATLAS_TILE_PX
-  const el = EL('span', 'tile-icon')
-  el.style.width = `${size}px`
-  el.style.height = `${size}px`
-  el.style.backgroundImage = `url(${atlasUrl})`
-  el.style.backgroundSize = `${ATLAS_COLS * ATLAS_TILE_PX * scale}px ${ATLAS_ROWS * ATLAS_TILE_PX * scale}px`
-  el.style.backgroundPosition = `${-col * size}px ${-row * size}px`
-  return el
+const toAvatars = (): RemoteAvatar[] =>
+  [...remotePlayers.values()].map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw }))
+
+function syncAvatars(): void {
+  renderer.setRemotePlayers(toAvatars())
+  hud.setPlayers([...remotePlayers.values()])
 }
 
-export class Hud {
-  readonly root: HTMLElement
-  private readonly overlay: HTMLElement
-  private atlasUrl: string
-  private cb: HudCallbacks | null = null
-
-  private readonly notice = EL('div', 'notice')
-  private readonly statsLine = EL('div', 'stats-line')
-  private readonly debugBox = EL('pre', 'debug')
-  private readonly chatLog = EL('div', 'chat-log')
-  private readonly chatInput = document.createElement('input')
-  private readonly chatBox = EL('div', 'chat-box')
-  private readonly playerList = EL('div', 'player-list')
-  private readonly crosshair = EL('div', 'crosshair')
-  private readonly hearts = EL('div', 'hearts')
-  private readonly foods = EL('div', 'foods')
-  private readonly hotbar = EL('div', 'hotbar')
-  /** 演示物品标注：只有 source='demo' 时显示，live 模式永不显示 */
-  private readonly hotbarTag = EL('div', 'hotbar-tag', '演示物品')
-  private readonly held = EL('div', 'held')
-  private readonly toastBox = EL('div', 'toast')
-  private readonly lockHint = EL('div', 'lock-hint', '点击画面锁定鼠标 · F3 调试 · T 聊天')
-  private readonly joinProgress = EL('div', 'join-progress')
-  private debugVisible = false
-  private chatOpen = false
-  private toastTimer: ReturnType<typeof setTimeout> | null = null
-  /** 快捷栏数据：9 槽，全部来自网关 inventory 消息；null = 空槽（服务器没给就空手） */
-  private slots: (ItemStackInfo | null)[] = new Array(9).fill(null)
-  private slotSource: 'live' | 'demo' = 'live'
-  private selectedSlot = 0
-
-  constructor(hudRoot: HTMLElement, overlay: HTMLElement) {
-    this.root = hudRoot
-    this.overlay = overlay
-    this.atlasUrl = atlasDataURL()
-
-    // ----- HUD 结构 -----
-    hudRoot.innerHTML = ''
-    hudRoot.append(this.notice, this.debugBox, this.playerList, this.chatLog, this.chatBox, this.statsLine)
-    const bottom = EL('div', 'hud-bottom')
-    const bars = EL('div', 'bars')
-    bars.append(this.hearts, this.foods)
-    bottom.append(bars, this.hotbar, this.hotbarTag)
-    hudRoot.append(this.crosshair, bottom, this.held, this.toastBox, this.lockHint)
-    this.held.hidden = true
-    this.debugBox.hidden = true
-    this.playerList.hidden = true
-    this.chatLog.hidden = false
-    this.chatBox.hidden = true
-    this.lockHint.hidden = true
-    this.hotbarTag.hidden = true
-
-    this.chatInput.type = 'text'
-    this.chatInput.maxLength = 256
-    this.chatInput.placeholder = '输入聊天内容，回车发送，Esc 取消'
-    this.chatInput.autocomplete = 'off'
-    this.chatBox.append(this.chatInput)
-    this.chatInput.addEventListener('keydown', (ev) => {
-      ev.stopPropagation()
-      if (ev.key === 'Enter') {
-        ev.preventDefault()
-        const text = this.chatInput.value.trim()
-        this.closeChat()
-        if (text) this.cb?.onChatSubmit(text)
-      } else if (ev.key === 'Escape') {
-        ev.preventDefault()
-        this.closeChat()
-      }
-    })
-    this.chatInput.addEventListener('blur', () => {
-      if (this.chatOpen) this.closeChat()
-    })
-
-    this.buildHearts()
-    this.buildFoods()
-    this.buildHotbar()
-    this.buildOverlay()
-  }
-
-  setCallbacks(cb: HudCallbacks): void {
-    this.cb = cb
-  }
-
-  // ---------- 开始页 ----------
-
-  private buildOverlay(): void {
-    const panel = EL('div', 'panel')
-    const title = EL('h1', 'title', 'MINECRAFT JAVA WEB')
-    const sub = EL('div', 'subtitle', '在浏览器里加入 Minecraft Java 服务器 · 无需安装客户端')
-
-    // 徽章：一眼看出支持范围与安全姿态
-    const badges = EL('div', 'badges')
-    badges.append(
-      EL('span', 'badge ok', 'Java 1.20.x / 1.21.x'),
-      EL('span', 'badge', '离线演示开箱即用'),
-      EL('span', 'badge', 'WSS 中继 · 零客户端安装'),
-    )
-
-    const form = EL('div', 'form')
-    const userRow = EL('label', 'field')
-    userRow.append(EL('span', 'label', '用户名'))
-    const userInput = document.createElement('input')
-    userInput.className = 'mc-input'
-    userInput.id = 'username'
-    userInput.maxLength = 16
-    userInput.spellcheck = false
-    userInput.autocomplete = 'off'
-    userInput.placeholder = 'Steve（3-16 位字母数字下划线）'
-    userInput.value = 'Steve'
-    userRow.append(userInput)
-
-    const gwRow = EL('label', 'field')
-    gwRow.append(EL('span', 'label', '网关地址'))
-    const gwInput = document.createElement('input')
-    gwInput.className = 'mc-input'
-    gwInput.id = 'gateway'
-    gwInput.spellcheck = false
-    gwInput.autocomplete = 'off'
-    gwInput.placeholder = 'wss://api.example.com（留空则自动探测）'
-    gwRow.append(gwInput)
-
-    const serverRow = EL('label', 'field')
-    serverRow.append(EL('span', 'label', '目标服务器'))
-    const serverInput = document.createElement('input')
-    serverInput.className = 'mc-input'
-    serverInput.id = 'target'
-    serverInput.readOnly = true
-    serverInput.value = '由网关决定（离线演示：内置世界；live：MC_HOST:MC_PORT）'
-    serverRow.append(serverInput)
-
-    const vdRow = EL('label', 'field')
-    vdRow.append(EL('span', 'label', '视距（区块）'))
-    const vdInput = document.createElement('input')
-    vdInput.className = 'mc-input'
-    vdInput.id = 'viewdistance'
-    vdInput.type = 'number'
-    vdInput.min = '1'
-    vdInput.max = '4'
-    // 触屏设备（iPad 等）默认视距 2：填充率与网格化压力都低很多，帧率明显更稳
-    vdInput.value = isTouchDevice() ? '2' : '3'
-    vdRow.append(vdInput)
-
-    form.append(userRow, gwRow, serverRow, vdRow)
-
-    const status = EL('div', 'status')
-    status.id = 'join-status'
-    this.joinProgress.id = 'join-progress'
-    this.joinProgress.hidden = true
-    this.joinProgress.append(EL('div', 'join-progress-bar'))
-    const joinBtn = EL('button', 'mc-button primary', '加入世界') as HTMLButtonElement
-    joinBtn.id = 'join-button'
-    joinBtn.type = 'button'
-    const retryBtn = EL('button', 'mc-button', '重新连接') as HTMLButtonElement
-    retryBtn.type = 'button'
-    retryBtn.hidden = true
-    const row = EL('div', 'button-row')
-    row.append(joinBtn, retryBtn)
-
-    const foot = EL('div', 'foot')
-    foot.append(
-      EL('div', '', '离线演示模式使用网关内置世界与本地机器人，无需任何外部服务器。'),
-      EL('div', '', 'live 模式由网关出站连接 MC 服务器，要求 VPS 能访问 25565 端口。'),
-      EL('div', '', '仓库零密钥：凭证只来自环境变量 / GitHub Secrets。'),
-    )
-    panel.append(title, sub, badges, form, this.joinProgress, row, status, foot)
-    this.overlay.innerHTML = ''
-    this.overlay.append(panel)
-
-    joinBtn.addEventListener('click', () => {
-      const username = userInput.value.trim()
-      const gateway = gwInput.value.trim()
-      const vd = Math.min(4, Math.max(1, Math.round(Number(vdInput.value) || 3)))
-      if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) {
-        this.setJoinStatus('用户名需为 3-16 位字母、数字或下划线', true)
-        userInput.focus()
-        return
-      }      if (gateway && !/^wss?:\/\//i.test(gateway)) {
-        this.setStatus('网关地址必须以 ws:// 或 wss:// 开头', true)
-        gwInput.focus()
-        return
-      }
-      this.setJoinStatus('正在连接网关…')
-      this.cb?.onJoin(username, gateway, vd)
-    })
-    retryBtn.addEventListener('click', () => this.cb?.onRetry())
-    userInput.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') joinBtn.click()
-    })
-  }
-
-  setJoinStatus(text: string, isError = false): void {
-    const el = this.overlay.querySelector('#join-status')
-    if (!el) return
-    el.textContent = text
-    el.classList.toggle('error', isError)
-    // 等待中的提示以省略号结尾：显示扫描式进度条；出错或已完成则收起
-    this.joinProgress.hidden = isError || !text.endsWith('…')
-  }
-
-  showRetry(show: boolean): void {
-    const btns = this.overlay.querySelectorAll<HTMLButtonElement>('.mc-button')
-    if (btns.length >= 2) btns[1].hidden = !show
-  }
-
-  showOverlay(): void {
-    this.overlay.hidden = false
-    this.root.hidden = true
-    if (document.pointerLockElement) document.exitPointerLock()
-  }
-
-  hideOverlay(): void {
-    this.overlay.hidden = true
-    this.root.hidden = false
-    this.joinProgress.hidden = true
-  }
-
-  // ---------- 状态显示 ----------
-
-  setConnection(label: string, mode: 'connecting' | 'open' | 'closed', detail?: string): void {
-    this.statsLine.textContent = detail ? `${label} · ${detail}` : label
-    this.statsLine.dataset.mode = mode
-  }
-
-  setNotice(notice: string, motd: string, mode: GatewayMode): void {
-    // offline 必须显著标注「非真实服务器连接」；paper 是真实服务器，只提示中继身份
-    if (mode === 'offline') {
-      this.notice.textContent = `${notice} · ${motd}`
-    } else if (mode === 'paper') {
-      this.notice.textContent = notice ? `${motd} · ${notice}` : motd
-    } else {
-      this.notice.textContent = motd
+function ensureWorker(): Worker {
+  if (worker) return worker
+  const w = new Worker(new URL('./render/mesher.worker.ts', import.meta.url), { type: 'module' })
+  w.onmessage = (ev: MessageEvent<WorkerOut>) => {
+    const msg = ev.data
+    if (msg.type === 'mesh') {
+      renderer.setChunk(msg.cx, msg.cz, msg.opaque, msg.water)
+      return
     }
-    this.notice.classList.toggle('offline', mode === 'offline')
-    this.notice.classList.toggle('paper', mode === 'paper')
+    if (msg.type === 'error') console.warn('[mesher]', msg.message, msg.cx, msg.cz)
   }
+  w.onerror = (ev) => console.error('[mesher] worker 崩溃', ev.message)
+  worker = w
+  return w
+}
 
-  setLockHint(visible: boolean): void {
-    this.lockHint.hidden = !visible
+/** 视距外或重连后清理：卸载 GPU 网格并丢弃体素缓存 */
+function unloadChunk(cx: number, cz: number): void {
+  const k = chunkKey(cx, cz)
+  if (!voxels.has(k)) return
+  voxels.delete(k)
+  chunkBiomes.delete(k)
+  pendingChunks.delete(k)
+  renderer.removeChunk(cx, cz)
+  worker?.postMessage({ type: 'remove', cx, cz } satisfies WorkerIn)
+}
+
+function pruneChunks(px: number, pz: number): void {
+  const pcx = Math.floor(px / CHUNK_SIZE)
+  const pcz = Math.floor(pz / CHUNK_SIZE)
+  const limit = renderRadius + 1
+  for (const k of [...voxels.keys()]) {
+    const [cx, cz] = k.split(',').map(Number)
+    if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > limit) unloadChunk(cx, cz)
   }
+}
 
-  openChat(): void {
-    if (!this.root.hidden) this.chatBox.hidden = false
-    this.chatOpen = true
-    this.chatInput.value = ''
-    this.chatInput.focus()
+/** 视距内缺失的区块主动补请求（丢包或快速移动导致） */
+function requestMissingChunks(px: number, pz: number): void {
+  if (!client || !client.isOpen) return
+  const pcx = Math.floor(px / CHUNK_SIZE)
+  const pcz = Math.floor(pz / CHUNK_SIZE)
+  for (let dx = -renderRadius; dx <= renderRadius; dx++) {
+    for (let dz = -renderRadius; dz <= renderRadius; dz++) {
+      const k = chunkKey(pcx + dx, pcz + dz)
+      if (voxels.has(k) || pendingChunks.has(k)) continue
+      pendingChunks.add(k)
+      client.send({ type: 'chunk_request', cx: pcx + dx, cz: pcz + dz })
+    }
   }
+}
 
-  closeChat(): void {
-    this.chatOpen = false
-    this.chatBox.hidden = true
-    this.chatInput.blur()
-    this.cb?.onChatClose()
-  }
-
-  get isChatOpen(): boolean {
-    return this.chatOpen
-  }
-
-  addChat(from: string, text: string): void {
-    const line = EL('div', 'chat-line')
-    const who = EL('span', 'chat-from', from)
-    const body = EL('span', 'chat-text', ` ${text}`)
-    line.append(who, body)
-    this.chatLog.append(line)
-    while (this.chatLog.childElementCount > 12) this.chatLog.firstElementChild?.remove()
-    // 5 秒无新消息后淡出（悬停时 CSS 保持可见）
-    this.chatLog.classList.remove('faded')
-    window.setTimeout(() => this.chatLog.classList.add('faded'), 5000)
-  }
-
-  toast(text: string, ms = 2500): void {
-    this.toastBox.textContent = text
-    this.toastBox.hidden = false
-    if (this.toastTimer) clearTimeout(this.toastTimer)
-    this.toastTimer = setTimeout(() => {
-      this.toastBox.hidden = true
-    }, ms)
-  }
-
-  setHealth(health: number, food: number): void {
-    const h = Math.max(0, Math.min(20, Math.round(health)))
-    const f = Math.max(0, Math.min(20, Math.round(food)))
-    this.hearts.dataset.value = String(h)
-    this.foods.dataset.value = String(f)
-    this.hearts.querySelectorAll('.heart').forEach((el, i) => {
-      el.classList.toggle('full', i * 2 + 2 <= h)
-      el.classList.toggle('half', i * 2 + 1 === h)
-    })
-    this.foods.querySelectorAll('.food').forEach((el, i) => {
-      el.classList.toggle('full', i * 2 + 2 <= f)
-      el.classList.toggle('half', i * 2 + 1 === f)
-    })
-  }
-
-  setHotbar(index: number): void {
-    const i = ((index % 9) + 9) % 9
-    this.selectedSlot = i
-    this.hotbar.dataset.selected = String(i)
-    document.body.dataset.hotbar = String(i)
-    this.hotbar.querySelectorAll('.slot').forEach((el, j) => el.classList.toggle('selected', j === i))
-    this.setHeld(this.slots[i] ?? null)
-  }
-
-  /**
-   * 用网关下发的真实背包数据重建快捷栏。
-   * live：服务器没给的槽就是空槽，不显示任何物品、不显示手持物；
-   * demo：离线演示世界的固定物品，额外亮出「演示物品」标注以示区分。
-   */
-  setInventory(inv: InventoryMessage): void {
-    this.slotSource = inv.source
-    this.slots = Array.from({ length: 9 }, (_, i) => inv.slots?.[i] ?? null)
-    this.hotbarTag.hidden = inv.source !== 'demo'
-    this.hotbar.title = inv.source === 'demo' ? '离线演示物品（非真实服务器背包）' : '服务器背包（快捷栏 36-44）'
-    this.renderSlots()
-    this.setHotbar(inv.selected)
-  }
-
-  /** 真实贴图包加载完成后替换 HUD 图标用的图集地址，并重绘快捷栏/手持物 */
-  setAtlasUrl(url: string): void {
-    if (url === this.atlasUrl) return
-    this.atlasUrl = url
-    this.renderSlots()
-    this.setHotbar(this.selectedSlot)
-  }
-
-  /** 当前选中的槽内容（没有则 null） */
-  get selectedItem(): ItemStackInfo | null {
-    return this.slots[this.selectedSlot] ?? null
-  }
-
-  private renderSlots(): void {
-    this.hotbar.innerHTML = ''
-    for (let i = 0; i < 9; i++) {
-      const item = this.slots[i]
-      const slot = EL('div', 'slot')
-      slot.dataset.index = String(i)
-      slot.style.setProperty('--i', String(i))
-      if (item) {
-        slot.title = item.count > 1 ? `${item.label} ×${item.count}` : item.label
-        if (this.slotSource === 'demo') slot.dataset.demo = '1'
-        slot.append(this.itemIcon(item, 32))
-        if (item.count > 1) slot.append(EL('span', 'slot-count', String(item.count)))
+function onServerMessage(msg: ServerMessage): void {
+  switch (msg.type) {
+    case 'welcome': {
+      welcomeAt = performance.now()
+      mode = msg.mode
+      chunkBaseY = msg.baseY ?? 0
+      selfId = msg.player.id
+      renderRadius = msg.renderRadius
+      worldReady = true
+      // 新一轮会话：旧世界的体素与网格全部作废
+      voxels.clear()
+      chunkBiomes.clear()
+      pendingChunks.clear()
+      remotePlayers.clear()
+      renderer.clearChunks()
+      ensureWorker().postMessage({ type: 'clear' } satisfies WorkerIn)
+      renderer.setFogDistance(renderRadius)
+      spawnPoint = { x: msg.player.x, y: msg.player.y, z: msg.player.z }
+      controls?.setPose(msg.player.x, msg.player.y, msg.player.z, msg.player.yaw, msg.player.pitch)
+      hud.setNotice(msg.notice, msg.motd, msg.mode)
+      // 新会话：先清空快捷栏，等网关下发 inventory（live 服务器不给就是空手）
+      hud.resetInventory()
+      hud.setHealth(localHealth, localFood)
+      hud.setConnection(
+        `已连接 ${msg.version}`,
+        'open',
+        msg.mode === 'offline' ? '离线演示' : msg.mode === 'paper' ? 'Paper 插件中继' : '真实服务器',
+      )
+      hud.hideOverlay()
+      // 触屏模式没有指针锁定，不提示「点击画面进入游戏」
+      hud.setLockHint(!controls?.isTouchMode)
+      if (msg.mode === 'offline') {
+        hud.toast('离线演示世界（非真实服务器连接）')
+      } else if (msg.mode === 'paper') {
+        hud.toast(`已通过插件中继进入 ${msg.motd}`)
+        if (chunkBaseY !== 0) {
+          hud.toast(`插件 base-y=${chunkBaseY}，地形会错位；请在 config.yml 设 base-y: 0`)
+        }
       } else {
-        slot.title = '空槽'
+        hud.toast(`已进入 ${msg.motd}`)
       }
-      slot.addEventListener('click', () => this.cb?.onHotbarPick?.(i))
-      this.hotbar.append(slot)
+      requestMissingChunks(msg.player.x, msg.player.z)
+      break
     }
-  }
-
-  /** 槽内图标：可放置方块用图集瓦片；其它物品用文字首字，绝不伪造方块贴图 */
-  private itemIcon(item: ItemStackInfo, size: number): HTMLElement {
-    if (item.blockId !== undefined && blockDef(item.blockId).id !== 0) {
-      return tileIcon(blockDef(item.blockId).top, size, this.atlasUrl)
+    case 'chunk': {
+      const data = decodeChunkPayload(msg.cols)
+      const k = chunkKey(msg.cx, msg.cz)
+      pendingChunks.delete(k)
+      if (!data) {
+        console.warn('[chunk] 负载解码失败', msg.cx, msg.cz)
+        break
+      }
+      voxels.set(k, data)
+      if (msg.biomes && msg.biomes.length) chunkBiomes.set(k, msg.biomes)
+      ensureWorker().postMessage({ type: 'chunk', cx: msg.cx, cz: msg.cz, cols: msg.cols } satisfies WorkerIn)
+      // 区块晚到：玩家可能已经嵌进地形（例如服务器传送后才收到区块），向上脱困
+      if (controls?.isEmbedded()) {
+        const lifted = controls.unstick()
+        if (lifted) console.info('[chunk] 区块到达后脱困，已抬升到空位', controls.pose.y)
+      }
+      break
     }
-    return EL('span', 'slot-glyph', item.label.slice(0, 1))
-  }
-
-  private setHeld(item: ItemStackInfo | null): void {
-    // 手持物已由 3D 第一人称手臂渲染（renderer.setHeldBlock），DOM 图标不再显示
-    void item
-    this.held.hidden = true
-    this.held.textContent = ''
-    this.held.style.backgroundImage = 'none'
-  }
-
-  setPlayers(players: RemotePlayer[]): void {
-    this.playerList.innerHTML = ''
-    const head = EL('div', 'player-list-head', `在线玩家（${players.length}）`)
-    this.playerList.append(head)
-    for (const p of players) {
-      const line = EL('div', 'player-line')
-      line.append(EL('span', 'player-name', p.name), EL('span', 'player-dist', `${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)}`))
-      this.playerList.append(line)
+    case 'players': {
+      remotePlayers.clear()
+      for (const p of msg.players) if (p.id !== selfId) remotePlayers.set(p.id, p)
+      syncAvatars()
+      break
     }
-  }
-
-  togglePlayerList(): void {
-    this.playerList.hidden = !this.playerList.hidden
-  }
-
-  toggleDebug(): void {
-    this.debugVisible = !this.debugVisible
-    this.debugBox.hidden = !this.debugVisible
-  }
-
-  setDebug(lines: string[] | null): void {
-    if (!this.debugVisible || !lines) return
-    this.debugBox.textContent = lines.join('\n')
-  }
-
-  get isDebugVisible(): boolean {
-    return this.debugVisible
-  }
-
-  // ---------- 内部构建 ----------
-
-  private buildHearts(): void {
-    this.hearts.innerHTML = ''
-    this.hearts.title = '生命值'
-    for (let i = 0; i < 10; i++) {
-      const el = EL('span', 'heart')
-      el.style.setProperty('--i', String(i))
-      this.hearts.append(el)
+    case 'player_move': {
+      if (msg.player.id === selfId) break
+      remotePlayers.set(msg.player.id, msg.player)
+      syncAvatars()
+      break
     }
-    this.hearts.dataset.value = '20'
-  }
-
-  private buildHotbar(): void {
-    this.hotbar.innerHTML = ''
-    // 初始不放任何物品：真实数据到达前快捷栏就是空的（由 setInventory 填充）
-    this.renderSlots()
-    this.setHotbar(0)
-  }
-
-  /** 新会话开始：丢弃上一局的背包，等服务器重新下发 */
-  resetInventory(): void {
-    this.slots = new Array(9).fill(null)
-    this.hotbarTag.hidden = true
-    this.renderSlots()
-    this.setHotbar(0)
-  }
-
-  private buildFoods(): void {
-    this.foods.innerHTML = ''
-    this.foods.title = '饥饿值'
-    for (let i = 0; i < 10; i++) {
-      const el = EL('span', 'food')
-      el.style.setProperty('--i', String(i))
-      this.foods.append(el)
+    case 'player_leave': {
+      remotePlayers.delete(msg.id)
+      syncAvatars()
+      break
     }
-    this.foods.dataset.value = '20'
-  }
-
-  // ---------- 触屏 HUD 按钮（P0-1） ----------
-  private buildTouchButtons(): void {
-    const touchLayer = document.querySelector('.touch-layer')
-    if (!touchLayer) return
-
-    // 破坏按钮（左下角，复用 controls.breakBlock()）
-    const breakBtn = document.createElement('button')
-    breakBtn.className = 'touch-btn touch-break'
-    breakBtn.textContent = '破坏'
-    breakBtn.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault()
-      this.cb?.onBreakBlock?.()
-    })
-    touchLayer.appendChild(breakBtn)
-
-    // 放置按钮（右下角，复用 controls.placeBlock()）
-    const placeBtn = document.createElement('button')
-    placeBtn.className = 'touch-btn touch-place'
-    placeBtn.textContent = '放置'
-    placeBtn.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault()
-      this.cb?.onPlaceBlock?.()
-    })
-    touchLayer.appendChild(placeBtn)
-  }
-
-  // 外部调用：世界就绪后构建触屏按钮
-  buildTouchUI(): void {
-    this.buildTouchButtons()
+    case 'chat': {
+      hud.addChat(msg.from, msg.text)
+      break
+    }
+    case 'block_set': {
+      if (setBlock(msg.x, msg.y, msg.z, msg.id)) {
+        ensureWorker().postMessage({ type: 'set', x: msg.x, y: msg.y, z: msg.z, id: msg.id } satisfies WorkerIn)
+      }
+      break
+    }
+    case 'teleport': {
+      teleportCount += 1
+      lastTeleport = { x: msg.x, y: msg.y, z: msg.z, at: performance.now() }
+      controls?.setPose(msg.x, msg.y, msg.z, msg.yaw, msg.pitch)
+      break
+    }
+    case 'health': {
+      localHealth = msg.health
+      localFood = msg.food
+      hud.setHealth(msg.health, msg.food)
+      break
+    }
+    case 'inventory': {
+      // 快捷栏唯一数据来源：服务器背包（live）或演示世界（demo），绝无本地兜底物品
+      hud.setInventory(msg)
+      break
+    }
+    case 'error': {
+      hud.toast(`网关提示：${msg.message}`)
+      break
+    }
+    default:
+      break
   }
 }
+
+function setupControls(): Controls {
+  const c = new Controls({
+    canvas: canvas as HTMLCanvasElement,
+    getBlock,
+    onMove: (pose) => {
+      const now = performance.now()
+      if (now - lastMoveSentAt < 50) return
+      lastMoveSentAt = now
+      client?.send({ type: 'move', x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, onGround: pose.onGround })
+    },
+    onBreak: (x, y, z) => {
+      // 破坏当前瞄准的方块：改为空气
+      if (!client?.isOpen) return
+      client.send({ type: 'block_set', x, y, z, id: AIR })
+    },
+    onPlace: (x, y, z) => {
+      if (!client?.isOpen) return
+      // 只有手持真实方块物品才能放置；空手或非方块物品直接忽略（不凭空造方块）
+      const id = hud.selectedItem?.blockId
+      if (id === undefined || id === AIR) {
+        hud.toast('手上没有可放置的方块', 1200)
+        return
+      }
+      client.send({ type: 'block_set', x, y, z, id })
+    },
+    onHotbarSelect: (index) => {
+      hud.setHotbar(index)
+      client?.send({ type: 'select_slot', index })
+      const item = hud.selectedItem
+      hud.toast(item ? item.label : '空槽', 1200)
+    },
+    onToggleDebug: () => hud.toggleDebug(),
+    onTogglePlayerList: () => hud.togglePlayerList(),
+    onOpenChat: () => {
+      if (!worldReady) return
+      c.unlock()
+      touch?.reset()
+      hud.openChat()
+    },
+    onLockChange: (locked) => {
+      if (!worldReady) return
+      hud.setLockHint(!locked && !hud.isChatOpen && !c.isTouchMode)
+    },
+    onTargetChange: (hit: RayHit | null) => {
+      renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
+      renderer.setCrack(null)
+    },
+    onSwing: () => renderer.swingHand(),
+    onBreakProgress: (hit: RayHit | null, progress: number) => {
+      if (!hit || progress <= 0) {
+        renderer.setCrack(null)
+        return
+      }
+      renderer.setCrack(hit.x, hit.y, hit.z, progress)
+    },
+    canLock: () => worldReady && !hud.isChatOpen,
+  })
+  controls = c
+  return c
+}
+
+function teardownSession(): void {
+  client?.dispose()
+  client = null
+  worldReady = false
+  voxels.clear()
+  chunkBiomes.clear()
+  pendingChunks.clear()
+  remotePlayers.clear()
+  renderer.clearChunks()
+  worker?.postMessage({ type: 'clear' } satisfies WorkerIn)
+  renderer.setHighlight(null)
+  renderer.setCrack(null)
+  renderer.setHeldBlock(null)
+  lastHeldId = null
+  hud.setLockHint(false)
+}
+
+function handleStatus(status: ConnectionStatus, detail?: string): void {
+  if (status === 'open') {
+    hud.setJoinStatus('已连接网关，正在登录…')
+    hud.setConnection('网关已连接', 'open', detail)
+    hud.showRetry(false)
+    return
+  }
+  if (status === 'connecting' || status === 'reconnecting') {
+    hud.setJoinStatus(status === 'connecting' ? '正在连接网关…' : `连接断开，正在重连…${detail ? `（${detail}）` : ''}`)
+    hud.setConnection(status === 'connecting' ? '连接中' : '重连中', 'connecting', detail)
+    if (worldReady) {
+      // 断线时不卸载世界，仅提示；由重新 welcome 重建
+      hud.setLockHint(!controls?.isTouchMode)
+    }
+    return
+  }
+  // closed
+  hud.setConnection('连接已断开', 'closed', detail)
+  if (worldReady) {
+    worldReady = false
+    hud.setLockHint(false)
+    hud.toast('与网关的连接已断开，可重新连接')
+  }
+  hud.setJoinStatus(`连接断开${detail ? `：${detail}` : ''}，可点击「重新连接」`, true)
+  hud.showRetry(true)
+}
+
+function join(username: string, gateway: string, viewDistance: number): void {
+  teardownSession()
+  renderRadius = viewDistance
+  client = new GatewayClient({
+    username,
+    url: gateway || undefined,
+    viewDistance,
+    onMessage: onServerMessage,
+    onStatus: handleStatus,
+  })
+  client.connect()
+}
+
+let joined = false
+hud.setCallbacks({
+  onJoin: (username, gateway, vd) => {
+    joined = true
+    hud.setJoinStatus('正在连接网关…')
+    hud.showRetry(false)
+    join(username, gateway, vd)
+  },
+  onRetry: () => {
+    if (!joined) return
+    hud.setJoinStatus('正在重连…')
+    hud.showRetry(false)
+    teardownSession()
+    // 复用上次的输入：从开始页表单读取
+    const username = (document.getElementById('username') as HTMLInputElement | null)?.value.trim() || 'Steve'
+    const gateway = (document.getElementById('gateway') as HTMLInputElement | null)?.value.trim() || ''
+    const vd = Math.min(4, Math.max(1, Math.round(Number((document.getElementById('viewdistance') as HTMLInputElement | null)?.value) || renderRadius)))
+    join(username, gateway, vd)
+  },
+  onChatSubmit: (text) => {
+    if (client?.send({ type: 'chat', text })) return
+    hud.toast('网关未连接，消息未发送')
+  },
+  onChatClose: () => {
+    if (!worldReady) return
+    // 触屏模式无需重新锁定指针
+    if (controls?.isTouchMode) {
+      touch?.setChatOpen(false)
+      hud.setLockHint(false)
+      return
+    }
+    hud.setLockHint(true)
+    controls?.lock()
+  },
+  onHotbarPick: (index) => {
+    // 触屏/鼠标点按快捷栏：与键盘数字键、滚轮走同一路径
+    controls?.selectHotbar(index)
+  },
+})
+
+// 开始页自动填充记忆的网关地址（?gateway= 查询参数优先）
+const presetGateway = new URLSearchParams(window.location.search).get('gateway')
+if (presetGateway) {
+  const el = document.getElementById('gateway') as HTMLInputElement | null
+  if (el) el.value = presetGateway
+  const target = document.getElementById('target')
+  if (target) target.textContent = '由网关决定（见网关 MODE 配置）'
+}
+
+// ---------- 每帧更新 ----------
+
+const ctrl = setupControls()
+ctrl.setPose(spawnPoint.x, spawnPoint.y, spawnPoint.z)
+// 触屏设备（pointer: coarse）或 ?touch=1：启用虚拟摇杆/滑动视角/按钮
+if (isTouchDevice()) {
+  ctrl.setTouchMode(true)
+  touch = new TouchControls({
+    container: document.body,
+    controls: ctrl,
+    isActive: () => worldReady && !hud.isChatOpen,
+    onOpenChat: () => {
+      if (!worldReady) return
+      touch?.reset()
+      touch?.setChatOpen(true)
+      hud.openChat()
+    },
+  })
+}
+let lastDebugAt = 0
+// 每帧复用，避免在渲染循环里分配对象（GC 抖动在 iPad 上很明显）
+const beforePose = { x: 0, y: 0, z: 0 }
+
+function update(dt: number): void {
+  if (firstFrameMs === null) firstFrameMs = performance.now()
+  if (!worldReady) return
+
+  // 1) 记录传送前位置，用来判断是否跨区块
+  beforePose.x = ctrl.pose.x
+  beforePose.y = ctrl.pose.y
+  beforePose.z = ctrl.pose.z
+  // 玩家所在区块尚未到达时冻结物理：否则会在无地形的世界里自由下落，区块到达后卡在方块中。
+  // 最多冻结 5s，避免服务器不发该区块时永久卡住。
+  const pcx = Math.floor(ctrl.pose.x / CHUNK_SIZE)
+  const pcz = Math.floor(ctrl.pose.z / CHUNK_SIZE)
+  const chunkLoaded = voxels.has(chunkKey(pcx, pcz))
+  if (chunkLoaded) {
+    freezeSince = 0
+  } else if (freezeSince === 0) {
+    freezeSince = performance.now()
+  }
+  const frozen = !chunkLoaded && performance.now() - freezeSince < 5000
+  if (!frozen) ctrl.update(dt)
+  const p = ctrl.pose
+  if (Math.floor(beforePose.x / CHUNK_SIZE) !== Math.floor(p.x / CHUNK_SIZE) || Math.floor(beforePose.z / CHUNK_SIZE) !== Math.floor(p.z / CHUNK_SIZE)) {
+    requestMissingChunks(p.x, p.z)
+    pruneChunks(p.x, p.z)
+  }
+
+  // 2) 相机与水下效果
+  // 第一人称手臂：走路晃动 + 挥动；手持方块完全来自服务器背包（空手则只显示手臂）
+  const speed = Math.hypot(p.x - beforePose.x, p.z - beforePose.z) / Math.max(dt, 1e-4)
+  renderer.setHandMotion(dt, speed, p.onGround, ctrl.isSneaking, ctrl.isBreaking)
+  const heldId = hud.selectedItem?.blockId ?? null
+  if (heldId !== lastHeldId) {
+    lastHeldId = heldId
+    renderer.setHeldBlock(heldId)
+  }
+  renderer.setCamera(p.x, p.y + 1.62, p.z, p.yaw, p.pitch)
+  const eyeBlock = getBlock(Math.floor(p.x), Math.floor(p.y + 1.62), Math.floor(p.z))
+  renderer.setEyeInWater(eyeBlock === WATER ? Math.floor(p.y + 1.62) : null)
+
+  // 3) 定时向网关补请求缺失区块（丢包/快速移动）
+  if (performance.now() - lastRequestAt > 1500) {
+    lastRequestAt = performance.now()
+    requestMissingChunks(p.x, p.z)
+  }
+
+  // 4) F3 调试信息
+  if (hud.isDebugVisible && performance.now() - lastDebugAt > 200) {
+    lastDebugAt = performance.now()
+    const s = renderer.getStats()
+    const dir = ['北 (-Z)', '东 (+X)', '南 (+Z)', '西 (-X)']
+    const yawNorm = ((p.yaw % 360) + 360) % 360
+    const facing = dir[Math.round(yawNorm / 90) % 4]
+    const pcx = Math.floor(p.x / CHUNK_SIZE)
+    const pcz = Math.floor(p.z / CHUNK_SIZE)
+    const biomeList = chunkBiomes.get(chunkKey(pcx, pcz))
+    const sectionIdx = Math.floor((Math.floor(p.y) - chunkBaseY) / 16)
+    const biome = biomeList && sectionIdx >= 0 && sectionIdx < biomeList.length ? biomeList[sectionIdx] : '未知'
+    hud.setDebug([
+      `Minecraft Java Web ${mode === 'offline' ? '离线演示模式（非真实服务器连接）' : mode === 'paper' ? `Paper 插件中继（真实服务器，baseY=${chunkBaseY}）` : '真实服务器模式'}`,
+      `${Math.round(s.fps)} fps / ${s.frameMs} ms  · 首帧 ${firstFrameMs ? Math.round(firstFrameMs - bootAt) : '-'} ms  · 首网格 ${s.firstMeshMs !== null ? Math.round(s.firstMeshMs) : '-'} ms`,
+      `XYZ: ${p.x.toFixed(3)} / ${p.y.toFixed(3)} / ${p.z.toFixed(3)}`,
+      `Block: ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}  · Chunk: ${Math.floor(p.x / 16)} ${Math.floor(p.z / 16)}  · Biome: ${biome}`,
+      `朝向: ${facing} (yaw ${Math.round(yawNorm)}°, pitch ${Math.round(p.pitch)}°)`,
+      `视距: ${renderRadius} 区块  · 已加载 ${voxels.size} 区块  · GPU 网格 ${renderer.chunkCount()}  · 玩家 ${remotePlayers.size}`,
+      `draw calls ${s.drawCalls} · tris ${s.triangles} · geometries ${s.geometries} · textures ${s.textures}`,
+      `网关延迟: ${client && client.latencyMs >= 0 ? client.latencyMs + ' ms' : '测量中'}  · 网关: ${client?.url ?? '-'}`,
+      `目标方块: ${ctrl.target ? `${ctrl.target.x} ${ctrl.target.y} ${ctrl.target.z} (id ${ctrl.target.id})` : '无'}`,
+    ])
+  }
+}
+
+let lastRequestAt = 0
+let freezeSince = 0
+/** 上一帧手持方块 id（避免每帧重建几何体） */
+let lastHeldId: number | null = null
+
+// 调试/自动化测试句柄：只暴露只读引用，便于 E2E 断言姿态、统计与协议往返。
+// 不含任何凭据，也不改变游戏逻辑。
+;(window as unknown as Record<string, unknown>).__MCWEB__ = {
+  get controls() { return controls },
+  get client() { return client },
+  get hud() { return hud },
+  get renderer() { return renderer },
+  get worldReady() { return worldReady },
+  get mode() { return mode },
+  get chunkCount() { return voxels.size },
+  /** 当前玩家所在区块的 section 级 biome 名（F3 核对用） */
+  get biome() {
+    const p = controls?.pose
+    if (!p) return null
+    const list = chunkBiomes.get(chunkKey(Math.floor(p.x / CHUNK_SIZE), Math.floor(p.z / CHUNK_SIZE)))
+    const idx = Math.floor((Math.floor(p.y) - chunkBaseY) / 16)
+    return list && idx >= 0 && idx < list.length ? list[idx] : null
+  },
+  /** 只读方块查询，供 E2E 断言放置/破坏是否生效 */
+  getBlock: (x: number, y: number, z: number) => getBlock(x, y, z),
+  /** 供 E2E 在无指针锁定的无头环境里复现“瞄准→破坏/放置”流程 */
+  breakBlock: () => controls?.breakBlock(),
+  placeBlock: () => controls?.placeBlock(),
+  get locked() { return controls?.isLocked ?? false },
+  get target() { return controls?.target ?? null },
+  /** 诊断：welcome/teleport 时序，排查进服卡方块 */
+  get teleportCount() { return teleportCount },
+  get lastTeleport() { return lastTeleport },
+  get welcomeAt() { return welcomeAt },
+  get spawnAt() { return spawnPoint },
+  get embedded() { return controls ? controls.isEmbedded() : false },
+  get touch() { return touch },
+  get touchMode() { return controls?.isTouchMode ?? false },
+}
+
+renderer.setFogDistance(renderRadius)
+renderer.start(update)
+
+// 真实 16x16 贴图包（Pixel Perfection，CC-BY-SA 4.0）：加载成功后替换程序化图集；
+// 加载失败则保留程序化图集，不影响可玩性。
+void loadAtlasTexture().then((tex) => {
+  if (!tex) return
+  renderer.setAtlas(tex)
+  hud.setAtlasUrl(PACK_ATLAS_URL)
+})
+
+// 挖掘裂纹贴图（10 级进度）；加载失败则裂纹层不显示，不影响挖掘手感与破坏。
+void createCrackTexture().then((tex) => {
+  renderer.setCrackTexture(tex)
+})
+
+// 页面关闭或热更新时释放 GPU 与 Worker 资源
+window.addEventListener('pagehide', () => {
+  teardownSession()
+  controls?.dispose()
+  touch?.dispose()
+  worker?.terminate()
+  worker = null
+  renderer.dispose()
+})
