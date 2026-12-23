@@ -94,7 +94,8 @@ public final class RelayConfig {
             ? "https://mc.example.com"
             : publicFrontendUrl;
         String sep = base.contains("?") ? "&" : "?";
-        return base + sep + "gateway=" + encode("ws://" + host + ":" + port);
+        String scheme = port == 443 ? "wss://" : "ws://";
+        return base + sep + "gateway=" + encode(scheme + host + ":" + port);
     }
 
     private static String encode(String raw) {
