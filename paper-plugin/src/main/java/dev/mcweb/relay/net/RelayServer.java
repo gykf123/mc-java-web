@@ -3,7 +3,13 @@ package dev.mcweb.relay.net;
 import com.google.gson.JsonObject;
 import dev.mcweb.relay.McWebRelayPlugin;
 import dev.mcweb.relay.RelayConfig;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
+import java.security.KeyStore;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import org.java_websocket.server.DefaultSSLWebSocketServerFactory;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
@@ -39,6 +45,27 @@ public final class RelayServer extends WebSocketServer {
         this.config = config;
         setReuseAddr(true);
         setConnectionLostTimeout(30);
+        if (config.tlsEnabled()) {
+            try {
+                SSLContext ctx = loadSslContext(config.tlsKeystore(), config.tlsKeystorePassword());
+                setWebSocketFactory(new DefaultSSLWebSocketServerFactory(ctx));
+            } catch (Exception e) {
+                throw new IllegalStateException("TLS keystore 加载失败（" + config.tlsKeystore() + "）: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    private static SSLContext loadSslContext(String path, String password) throws Exception {
+        char[] pass = (password == null ? "" : password).toCharArray();
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(path)) {
+            ks.load(in, pass);
+        }
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks, pass);
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(kmf.getKeyManagers(), null, null);
+        return ctx;
     }
 
     @Override

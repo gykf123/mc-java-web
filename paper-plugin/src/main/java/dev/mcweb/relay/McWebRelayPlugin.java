@@ -69,7 +69,7 @@ public final class McWebRelayPlugin extends JavaPlugin {
     private void printBanner() {
         String host = config.publicHost();
         String link = config.experienceUrl(host, config.publicPort());
-        String ws = "ws://" + host + ":" + config.publicPort();
+        String ws = (config.tlsEnabled() || config.publicPort() == 443 ? "wss://" : "ws://") + host + ":" + config.publicPort();
 
         getLogger().info("==================================================");
         getLogger().info(" McWebRelay 浏览器中继已启动");

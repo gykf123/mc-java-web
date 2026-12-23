@@ -27,6 +27,9 @@ public final class RelayConfig {
     private final String publicFrontendUrl;
     private final String publicHost;
     private final int publicPort;
+    private final boolean tlsEnabled;
+    private final String tlsKeystore;
+    private final String tlsKeystorePassword;
     private final String notice;
 
     private RelayConfig(FileConfiguration c) {
@@ -56,6 +59,9 @@ public final class RelayConfig {
         this.publicFrontendUrl = c.getString("public-frontend-url", "");
         this.publicHost = c.getString("public-host", "localhost");
         this.publicPort = c.getInt("public-port", this.port);
+        this.tlsEnabled = c.getBoolean("tls-enabled", false);
+        this.tlsKeystore = c.getString("tls-keystore", "");
+        this.tlsKeystorePassword = c.getString("tls-keystore-password", "");
         this.notice = c.getString("notice",
             "浏览器中继会话：以真实玩家身份登录本服，受服务端规则与登录插件约束；方块编辑默认关闭，由服主在配置中开启。");
     }
@@ -80,6 +86,9 @@ public final class RelayConfig {
     public String publicFrontendUrl() { return publicFrontendUrl; }
     public String publicHost() { return publicHost; }
     public int publicPort() { return publicPort; }
+    public boolean tlsEnabled() { return tlsEnabled; }
+    public String tlsKeystore() { return tlsKeystore; }
+    public String tlsKeystorePassword() { return tlsKeystorePassword; }
     public String notice() { return notice; }
 
     /** Origin 校验：精确匹配，禁止通配。空 Origin（非浏览器客户端）默认拒绝。 */

@@ -25,6 +25,11 @@ public-port: 8081
 # 部署自己的前端后改成实际地址，例如 https://mc.your-domain.com
 public-frontend-url: ""
 
+# TLS：直接对公网提供 wss:// 时启用（keystore 为 PKCS12，含完整证书链+私钥）
+tls-enabled: false
+tls-keystore: ""
+tls-keystore-password: ""
+
 # Origin 白名单：只有这些来源能升级 WebSocket。
 # 必须精确匹配（协议 + 域名 + 端口），不支持通配符。空 Origin 一律拒绝。
 allowed-origins:
