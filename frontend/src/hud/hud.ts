@@ -1,6 +1,3 @@
-// HUD 与界面层：开始页（9-slice 按钮/输入框）、准星、血条/饥饿、快捷栏、手持物、
-// 聊天框、Tab 玩家列表、F3 调试信息、连接状态与离线演示横幅。
-// 图集瓦片用作方块图标（image-rendering: pixelated 保持像素风）。
 import { atlasDataURL, ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../textures/atlas'
 import { blockDef, type TileName } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
@@ -15,6 +12,9 @@ export interface HudCallbacks {
   onRetry: () => void
   /** 快捷栏选择变化（点按某个槽）时回调 */
   onHotbarPick?: (index: number) => void
+  /** 触屏破坏/放置按钮回调（复用 controls.breakBlock()/placeBlock()） */
+  onBreakBlock?: () => void
+  onPlaceBlock?: () => void
 }
 
 const EL = (tag: string, cls?: string, text?: string): HTMLElement => {
@@ -216,7 +216,7 @@ export class Hud {
         userInput.focus()
         return
       }      if (gateway && !/^wss?:\/\//i.test(gateway)) {
-        this.setJoinStatus('网关地址必须以 ws:// 或 wss:// 开头', true)
+        this.setStatus('网关地址必须以 ws:// 或 wss:// 开头', true)
         gwInput.focus()
         return
       }
@@ -398,26 +398,11 @@ export class Hud {
   }
 
   private setHeld(item: ItemStackInfo | null): void {
-    if (!item) {
-      this.held.hidden = true
-      this.held.textContent = ''
-      this.held.style.backgroundImage = 'none'
-      return
-    }
-    this.held.hidden = false
-    if (item.blockId !== undefined && blockDef(item.blockId).id !== 0) {
-      const tileIdx = tileIndex(blockDef(item.blockId).top)
-      const col = tileIdx % ATLAS_COLS
-      const row = Math.floor(tileIdx / ATLAS_COLS)
-      const S = 64
-      this.held.textContent = ''
-      this.held.style.backgroundImage = `url(${this.atlasUrl})`
-      this.held.style.backgroundSize = `${ATLAS_COLS * S}px ${ATLAS_ROWS * S}px`
-      this.held.style.backgroundPosition = `${-col * S}px ${-row * S}px`
-    } else {
-      this.held.style.backgroundImage = 'none'
-      this.held.textContent = item.label.slice(0, 1)
-    }
+    // 手持物已由 3D 第一人称手臂渲染（renderer.setHeldBlock），DOM 图标不再显示
+    void item
+    this.held.hidden = true
+    this.held.textContent = ''
+    this.held.style.backgroundImage = 'none'
   }
 
   setPlayers(players: RemotePlayer[]): void {
@@ -486,5 +471,36 @@ export class Hud {
       this.foods.append(el)
     }
     this.foods.dataset.value = '20'
+  }
+
+  // ---------- 触屏 HUD 按钮（P0-1） ----------
+  private buildTouchButtons(): void {
+    const touchLayer = document.querySelector('.touch-layer')
+    if (!touchLayer) return
+
+    // 破坏按钮（左下角，复用 controls.breakBlock()）
+    const breakBtn = document.createElement('button')
+    breakBtn.className = 'touch-btn touch-break'
+    breakBtn.textContent = '破坏'
+    breakBtn.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault()
+      this.cb?.onBreakBlock?.()
+    })
+    touchLayer.appendChild(breakBtn)
+
+    // 放置按钮（右下角，复用 controls.placeBlock()）
+    const placeBtn = document.createElement('button')
+    placeBtn.className = 'touch-btn touch-place'
+    placeBtn.textContent = '放置'
+    placeBtn.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault()
+      this.cb?.onPlaceBlock?.()
+    })
+    touchLayer.appendChild(placeBtn)
+  }
+
+  // 外部调用：世界就绪后构建触屏按钮
+  buildTouchUI(): void {
+    this.buildTouchButtons()
   }
 }

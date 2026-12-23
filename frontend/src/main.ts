@@ -300,6 +300,7 @@ function setupControls(): Controls {
       renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
       renderer.setCrack(null)
     },
+    onSwing: () => renderer.swingHand(),
     onBreakProgress: (hit: RayHit | null, progress: number) => {
       if (!hit || progress <= 0) {
         renderer.setCrack(null)
@@ -325,6 +326,8 @@ function teardownSession(): void {
   worker?.postMessage({ type: 'clear' } satisfies WorkerIn)
   renderer.setHighlight(null)
   renderer.setCrack(null)
+  renderer.setHeldBlock(null)
+  lastHeldId = null
   hud.setLockHint(false)
 }
 
@@ -467,6 +470,14 @@ function update(dt: number): void {
   }
 
   // 2) 相机与水下效果
+  // 第一人称手臂：走路晃动 + 挥动；手持方块完全来自服务器背包（空手则只显示手臂）
+  const speed = Math.hypot(p.x - beforePose.x, p.z - beforePose.z) / Math.max(dt, 1e-4)
+  renderer.setHandMotion(dt, speed, p.onGround, ctrl.isSneaking, ctrl.isBreaking)
+  const heldId = hud.selectedItem?.blockId ?? null
+  if (heldId !== lastHeldId) {
+    lastHeldId = heldId
+    renderer.setHeldBlock(heldId)
+  }
   renderer.setCamera(p.x, p.y + 1.62, p.z, p.yaw, p.pitch)
   const eyeBlock = getBlock(Math.floor(p.x), Math.floor(p.y + 1.62), Math.floor(p.z))
   renderer.setEyeInWater(eyeBlock === WATER ? Math.floor(p.y + 1.62) : null)
@@ -505,6 +516,8 @@ function update(dt: number): void {
 
 let lastRequestAt = 0
 let freezeSince = 0
+/** 上一帧手持方块 id（避免每帧重建几何体） */
+let lastHeldId: number | null = null
 
 // 调试/自动化测试句柄：只暴露只读引用，便于 E2E 断言姿态、统计与协议往返。
 // 不含任何凭据，也不改变游戏逻辑。

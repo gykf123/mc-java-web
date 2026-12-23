@@ -40,6 +40,8 @@ export interface ControlsOptions {
   onSprintChange?: (sprinting: boolean) => void
   /** 挖掘进度回调（0..1）；hit 为 null 表示无目标/已取消 */
   onBreakProgress?: (hit: RayHit | null, progress: number) => void
+  /** 挥动手臂（挖掘/放置时触发，用于第一人称动画） */
+  onSwing?: () => void
   /** 是否允许此刻锁定指针（例如聊天输入框打开时禁止） */
   canLock?: () => boolean
 }
@@ -70,6 +72,7 @@ export class Controls {
   private vz = 0
   private locked = false
   private sprinting = false
+  private sneaking = false
   /** 触屏模式：不依赖指针锁定，输入来自虚拟摇杆/滑动/按钮 */
   private touchMode = false
   private touchFwd = 0
@@ -249,6 +252,16 @@ export class Controls {
     return this.sprinting
   }
 
+  /** 是否潜行（Shift / 触屏潜行键） */
+  get isSneaking(): boolean {
+    return this.sneaking
+  }
+
+  /** 是否正在按住挖掘（用于手臂持续挥动） */
+  get isBreaking(): boolean {
+    return this.breaking
+  }
+
   /** 传送到指定位置并清零速度（welcome / teleport 使用） */
   setPose(x: number, y: number, z: number, yaw = this.pose.yaw, pitch = this.pose.pitch): void {
     this.pose = { x, y, z, yaw, pitch, onGround: false }
@@ -271,6 +284,7 @@ export class Controls {
       strafe /= rawLen
     }
     const sneak = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+    this.sneaking = sneak
     const wantSprint = (this.keys.has('ControlLeft') || this.keys.has('KeyR')) && fwd > 0 && !sneak
     if (wantSprint !== this.sprinting) {
       this.sprinting = wantSprint
@@ -330,6 +344,7 @@ export class Controls {
     this.breaking = true
     this.breakProgress = 0
     this.breakTargetKey = ''
+    this.opts.onSwing?.()
   }
 
   /** 松开左键 / 解锁 / 目标变化时结束挖掘 */
@@ -480,6 +495,7 @@ export class Controls {
     const hit = this.raycast()
     if (!hit) return
     this.lastBreakAt = now
+    this.opts.onSwing?.()
     this.opts.onBreak(hit.x, hit.y, hit.z)
   }
 
@@ -495,6 +511,7 @@ export class Controls {
     // 不允许把方块放进自己身体里
     if (this.overlapsPlayer(x, y, z)) return
     this.lastPlaceAt = now
+    this.opts.onSwing?.()
     this.opts.onPlace(x, y, z)
   }
 

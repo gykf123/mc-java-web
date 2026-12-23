@@ -2,9 +2,10 @@
 // 只做「收到网格 → 上传 GPU」这一层，网格化在 Worker 中完成。
 import * as THREE from 'three'
 import { createAtlasTexture } from '../textures/atlas'
-import { CHUNK_SIZE, WATER, crackStage } from '../world/blocks'
+import { CHUNK_SIZE, WATER, crackStage, blockDef } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
+import { HandAnimator, buildBlockGeometry, swingCurve } from './hand'
 
 export interface RenderStats {
   fps: number
@@ -69,6 +70,20 @@ export class Renderer {
   private underwater = false
   private readonly resizeHandler: () => void
 
+  // ----- 第一人称手臂（独立场景，清深度后叠加渲染，避免穿墙） -----
+  private readonly handScene: THREE.Scene
+  private readonly handCamera: THREE.PerspectiveCamera
+  private readonly handRoot: THREE.Group
+  private readonly handArm: THREE.Mesh
+  private readonly handSleeve: THREE.Mesh
+  private readonly handBlock: THREE.Mesh
+  private readonly handSkinMat: THREE.MeshBasicMaterial
+  private readonly handSleeveMat: THREE.MeshBasicMaterial
+  private readonly handBlockMat: THREE.MeshBasicMaterial
+  private readonly handAnimator = new HandAnimator()
+  private handBob = { x: 0, y: 0, roll: 0 }
+  private heldBlockId: number | null = null
+
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
     // 像素比上限：桌面 2；触屏设备（iPad Retina dpr=2）填充率压力大，降到 1.25。
@@ -78,6 +93,8 @@ export class Renderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr))
     this.renderer.setClearColor(SKY_HORIZON, 1)
     this.renderer.autoClear = true
+    // 手臂场景与主场景分两次 render，需手动累加 draw call 统计
+    this.renderer.info.autoReset = false
 
     this.scene = new THREE.Scene()
     this.scene.fog = new THREE.Fog(SKY_HORIZON.getHex(), 60, 120)
@@ -143,6 +160,37 @@ export class Renderer {
       firstMeshMs: null,
     }
 
+    // ----- 第一人称手臂与手持方块 -----
+    this.handScene = new THREE.Scene()
+    this.handCamera = new THREE.PerspectiveCamera(70, 1, 0.01, 10)
+    this.handRoot = new THREE.Group()
+    this.handRoot.position.set(0.62, -0.52, -0.92)
+    this.handRoot.rotation.set(-0.55, -0.5, 0.38)
+    this.handScene.add(this.handRoot)
+
+    this.handSkinMat = new THREE.MeshBasicMaterial({ color: 0xc69a72, fog: false })
+    this.handSleeveMat = new THREE.MeshBasicMaterial({ color: 0x3f7fbf, fog: false })
+    this.handBlockMat = new THREE.MeshBasicMaterial({
+      map: this.atlas,
+      alphaTest: 0.1,
+      fog: false,
+      side: THREE.FrontSide,
+    })
+
+    // 手臂：肩在 handRoot 原点，向下延伸 0.75 格；上端套一截袖子
+    this.handArm = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.75, 0.25), this.handSkinMat)
+    this.handArm.position.set(0, -0.375, 0)
+    this.handSleeve = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.26, 0.27), this.handSleeveMat)
+    this.handSleeve.position.set(0, -0.13, 0)
+    this.handRoot.add(this.handArm, this.handSleeve)
+
+    // 手持方块：位于手的位置（手臂末端），空手时隐藏
+    this.handBlock = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), this.handBlockMat)
+    this.handBlock.position.set(0, -0.78, -0.06)
+    this.handBlock.rotation.set(0, 0.6, 0)
+    this.handBlock.visible = false
+    this.handRoot.add(this.handBlock)
+
     this.resizeHandler = () => this.resize()
     window.addEventListener('resize', this.resizeHandler)
     this.resize()
@@ -181,16 +229,69 @@ export class Renderer {
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / Math.max(1, h)
     this.camera.updateProjectionMatrix()
+    this.handCamera.aspect = this.camera.aspect
+    this.handCamera.updateProjectionMatrix()
   }
 
   /** 相机位姿：MC 语义 yaw（0 面向 +Z，顺时针增大）/ pitch（正为低头） */
   setCamera(x: number, y: number, z: number, yawDeg: number, pitchDeg: number): void {
     const yaw = (yawDeg * Math.PI) / 180
     const pitch = (pitchDeg * Math.PI) / 180
-    this.camera.position.set(x, y, z)
-    this.camera.rotation.set(-pitch, Math.PI - yaw, 0, 'YXZ')
+    // 走路视角晃动：沿相机右方向（水平）与上方向（垂直）偏移
+    const bobX = this.handBob.x
+    const bobY = this.handBob.y
+    const rx = -Math.cos(yaw)
+    const rz = -Math.sin(yaw)
+    this.camera.position.set(x + rx * bobX, y + bobY, z + rz * bobX)
+    this.camera.rotation.set(-pitch, Math.PI - yaw, this.handBob.roll, 'YXZ')
     this.sky.position.copy(this.camera.position)
     this.updateUnderwater()
+  }
+
+  /** 设置手持方块（null = 空手，只显示手臂） */
+  setHeldBlock(id: number | null): void {
+    if (id === this.heldBlockId) return
+    this.heldBlockId = id
+    if (id === null || id === 0) {
+      this.handBlock.visible = false
+      return
+    }
+    const def = blockDef(id)
+    const old = this.handBlock.geometry
+    this.handBlock.geometry = buildBlockGeometry(0.4, { top: def.top, side: def.side, bottom: def.bottom })
+    old.dispose()
+    this.handBlock.visible = true
+  }
+
+  /** 触发一次手臂挥动（挖掘/放置） */
+  swingHand(): void {
+    this.handAnimator.swing()
+  }
+
+  /** 每帧推进手臂动画：走路晃动 + 挥动 */
+  setHandMotion(dt: number, speed: number, onGround: boolean, sneaking: boolean, breaking: boolean): void {
+    const pose = this.handAnimator.update(dt, speed, onGround, sneaking, breaking)
+    this.handBob.x = pose.bobX
+    this.handBob.y = pose.bobY
+    this.handBob.roll = pose.roll
+    // 手臂随走路晃动（幅度比视角大，贴近原版手感）
+    const s = swingCurve(pose.swing)
+    this.handRoot.position.set(
+      0.62 + pose.bobX * 2.2 - s * 0.14,
+      -0.52 + pose.bobY * 2.2 - s * 0.2,
+      -0.92 - s * 0.12,
+    )
+    this.handRoot.rotation.set(-0.55 - s * 0.85, -0.5 + s * 0.25, 0.38 + pose.roll * 2)
+  }
+
+  /** 当前是否在挥动（诊断/E2E 用） */
+  get handSwinging(): boolean {
+    return this.handAnimator.isSwinging
+  }
+
+  /** 当前手持方块 id（诊断/E2E 用） */
+  get heldBlock(): number | null {
+    return this.heldBlockId
   }
 
   /** 眼睛所在的方块是水 → 水下滤镜 */
@@ -458,7 +559,13 @@ export class Renderer {
       const dt = Math.min(0.1, this.clock.getDelta())
       this.update?.(dt, this.clock.elapsedTime)
       this.updateAvatars(dt)
+      this.renderer.info.reset()
       this.renderer.render(this.scene, this.camera)
+      // 第一人称手臂：清深度后叠加渲染，避免手臂穿进方块里
+      this.renderer.autoClear = false
+      this.renderer.clearDepth()
+      this.renderer.render(this.handScene, this.handCamera)
+      this.renderer.autoClear = true
       this.frames++
       this.statTimer += dt
       if (this.statTimer >= 0.5) {
@@ -484,8 +591,10 @@ export class Renderer {
     this.atlas = tex
     this.opaqueMat.map = tex
     this.waterMat.map = tex
+    this.handBlockMat.map = tex
     this.opaqueMat.needsUpdate = true
     this.waterMat.needsUpdate = true
+    this.handBlockMat.needsUpdate = true
     old.dispose()
   }
 
@@ -515,6 +624,12 @@ export class Renderer {
     this.crackMesh.geometry.dispose()
     this.crackMat.map?.dispose()
     this.crackMat.dispose()
+    this.handArm.geometry.dispose()
+    this.handSleeve.geometry.dispose()
+    this.handBlock.geometry.dispose()
+    this.handSkinMat.dispose()
+    this.handSleeveMat.dispose()
+    this.handBlockMat.dispose()
     this.renderer.dispose()
   }
 }
