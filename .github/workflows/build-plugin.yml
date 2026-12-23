@@ -1,0 +1,32 @@
+name: Build Paper Plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'paper-plugin/**'
+      - '.github/workflows/build-plugin.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build McWebRelay
+        run: mvn -B -s tools/maven-settings.xml -f paper-plugin/pom.xml package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: McWebRelay-jar
+          path: paper-plugin/target/McWebRelay-*.jar
+          if-no-files-found: error
