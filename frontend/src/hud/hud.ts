@@ -215,8 +215,9 @@ export class Hud {
         this.setJoinStatus('用户名需为 3-16 位字母、数字或下划线', true)
         userInput.focus()
         return
-      }      if (gateway && !/^wss?:\/\//i.test(gateway)) {
-        this.setStatus('网关地址必须以 ws:// 或 wss:// 开头', true)
+      }
+      if (gateway && !/^wss?:\/\//i.test(gateway)) {
+        this.setJoinStatus('网关地址必须以 ws:// 或 wss:// 开头', true)
         gwInput.focus()
         return
       }

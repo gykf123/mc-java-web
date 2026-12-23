@@ -78,9 +78,9 @@ export class HandAnimator {
    * @param speed 水平移动速度（m/s）
    * @param onGround 是否着地
    * @param sneaking 是否潜行（潜行时不晃）
-   * @param breaking 是否正在挖掘（持续挥动）
+   * @param _breaking 是否正在挖掘（持续挥动，预留）
    */
-  update(dt: number, speed: number, onGround: boolean, sneaking: boolean, breaking: boolean): HandPose {
+  update(dt: number, speed: number, onGround: boolean, sneaking: boolean, _breaking: boolean): HandPose {
     if (this.swingT < 1) {
       this.swingT = Math.min(1, this.swingT + dt / SWING_DURATION)
     }
