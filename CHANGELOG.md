@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **方块贴图改为 Minecraft Java 1.21.4 官方原版贴图**：替换掉此前的第三方开源贴图包
+  [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0）。
+  `frontend/public/textures/atlas.png`（256×32，32 槽位）现逐格取自官方客户端
+  `assets/minecraft/textures/block/*.png`；`grass_top` / `leaves` / `water` 为原版灰度 tint 贴图，
+  按游戏内默认 biome 色乘算；`water` / `lava` 动画条取第 1 帧。
+  `tools/build-atlas.py` 改为从官方客户端 jar（SHA-1 校验）生成，支持 `--jar` 离线复现；
+  同步更新 `CREDITS.txt`、`README.md`、`docs/`、`frontend/tests/atlasPack.test.ts` 与
+  `frontend/src/textures/atlas.ts` / `frontend/src/main.ts` 注释。
+
 ### 新增
 
 - **挖掘进度 + 方块破坏裂纹（按硬度计时）**：

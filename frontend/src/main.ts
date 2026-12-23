@@ -579,7 +579,7 @@ let lastHeldId: number | null = null
 renderer.setFogDistance(renderRadius)
 renderer.start(update)
 
-// 真实 16x16 贴图包（Pixel Perfection，CC-BY-SA 4.0）：加载成功后替换程序化图集；
+// 官方原版 16x16 方块贴图（Minecraft Java 1.21.4 客户端）：加载成功后替换程序化图集；
 // 加载失败则保留程序化图集，不影响可玩性。
 void loadAtlasTexture().then((tex) => {
   if (!tex) return

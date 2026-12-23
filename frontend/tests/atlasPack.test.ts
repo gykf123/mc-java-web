@@ -1,4 +1,4 @@
-// 真实贴图包单测：校验 public/textures/atlas.png 的尺寸、瓦片顺序与许可声明。
+// 官方原版贴图单测：校验 public/textures/atlas.png 的尺寸、瓦片顺序与来源声明。
 // 用最小 PNG 解码器（8-bit 非隔行）读像素，验证每个瓦片确实是对应的方块贴图，
 // 避免「图集顺序错位」这类只能靠肉眼发现的 bug。
 import { describe, expect, it } from 'vitest'
@@ -86,7 +86,7 @@ function tileAvg(img: Decoded, name: TileName): { r: number; g: number; b: numbe
   return n ? { r: r / n, g: g / n, b: b / n, opaque: n } : { r: 0, g: 0, b: 0, opaque: 0 }
 }
 
-describe('真实贴图包 atlas.png', () => {
+describe('官方原版方块贴图 atlas.png', () => {
   it('尺寸与图集布局一致（16 列 × 2 行 × 16px）', () => {
     expect(PNG.subarray(1, 4).toString('ascii')).toBe('PNG')
     expect(PNG.readUInt32BE(16)).toBe(ATLAS_COLS * ATLAS_TILE_PX)
@@ -150,10 +150,10 @@ describe('真实贴图包 atlas.png', () => {
     expect(leaves.g).toBeGreaterThan(leaves.b)
   })
 
-  it('CREDITS.txt 声明来源与 CC-BY-SA 许可', () => {
-    expect(CREDITS).toContain('Pixel Perfection')
-    expect(CREDITS).toContain('CC-BY-SA 4.0')
-    expect(CREDITS).toContain('XSSheep')
-    expect(CREDITS).toContain('minetest-texture-packs/Pixel-Perfection')
+  it('CREDITS.txt 声明 Minecraft 官方原版来源、无第三方材质包', () => {
+    expect(CREDITS).toContain('Minecraft Java Edition 1.21.4')
+    expect(CREDITS).toContain('Mojang')
+    expect(CREDITS).not.toContain('Pixel Perfection')
+    expect(CREDITS).not.toContain('CC-BY-SA')
   })
 })

@@ -1,48 +1,45 @@
 atlas.png — 16x16 方块贴图图集（256x32，16 列 × 2 行，顺序与 frontend/src/world/blocks.ts 的 TILE_NAMES 一致）
 
-来源贴图包：Pixel Perfection
-作者：Hugh "XSSheep" Rutland
-许可：CC-BY-SA 4.0（https://creativecommons.org/licenses/by-sa/4.0/）
-上游仓库：https://github.com/minetest-texture-packs/Pixel-Perfection
+来源：Minecraft Java Edition 1.21.4 官方客户端原版方块贴图
+版权所有：Mojang Studios / Microsoft（Minecraft 品牌与美术资产）
+资源提取自官方客户端 assets/minecraft/textures/block/*.png，未使用任何第三方材质包。
 
 说明：
-- 本图集由上述贴图包中的 16x16 贴图裁切/拼接而成（water 取动画条第一帧），
-  未使用任何 Mojang 官方素材。
-- 按 CC-BY-SA 4.0 要求：保留署名、注明许可，衍生图集以相同许可（CC-BY-SA 4.0）分发。
+- 本图集为客户端协议中继所需的原版方块外观还原，逐格取官方 1.21.4 原版贴图；
+- grass_top / leaves / water 在原版中是灰度 tint 贴图，合成时按游戏内默认 biome 色乘算，
+  以保持与原版一致的绿色草地/树叶与蓝色水面；water / lava 动画贴图取第 1 帧；
+- 由 tools/build-atlas.py 从官方客户端 jar 校验 SHA-1 后可复现生成。
 
-瓦片映射（TILE_NAMES 顺序 → 源文件）：
-stone        = default_stone.png
-dirt         = default_dirt.png
-grass_top    = default_grass.png
-grass_side   = default_grass_side.png
-sand         = default_sand.png
-water        = default_water_source_animated.png（第 1 帧）
-log_side     = default_tree.png
-log_top      = default_tree_top.png
-leaves       = default_leaves.png
-planks       = default_wood.png
-glass        = default_glass.png
-cobblestone  = default_cobble.png
-bedrock      = bedrock/bedrock.png
-gravel       = default_gravel.png
-coal_ore     = default_mineral_coal.png
-iron_ore     = default_mineral_iron.png
-snow         = default_snow.png
-
-以下 15 项（槽位 17..31）在 Pixel Perfection 中无完全对应贴图，按 CC-BY-SA 4.0 允许的
-方式用同包内相近贴图调色改编（脚本 tools/build-atlas.py 的 MAP / TINT / ORE_OVERLAYS）：
-deepslate        = default_stone.png（压暗偏蓝）
-tuff             = default_gravel.png（偏灰绿）
-diorite          = default_clay.png（提亮）
-andesite         = default_stone.png（提亮）
-granite          = default_dirt.png（偏红）
-copper_ore       = default_mineral_copper.png（叠在石头底上）
-lava             = default_lava_source_animated.png（第 1 帧）
-sandstone        = default_sand.png（压暗 + 层理）
-clay             = default_clay.png
-mossy_cobblestone= default_mossycobble.png
-stone_bricks     = default_stone_brick.png
-ice              = default_ice.png
-obsidian         = default_obsidian.png
-gold_ore         = default_mineral_gold.png（叠在石头底上）
-diamond_ore      = default_mineral_diamond.png（叠在石头底上）
+瓦片映射（TILE_NAMES 顺序 → 官方客户端贴图）：
+stone             = stone.png
+dirt              = dirt.png
+grass_top         = grass_block_top.png（Plains 草色 tint）
+grass_side        = grass_block_side.png
+sand              = sand.png
+water             = water_still.png（第 1 帧，原版水色 tint）
+log_side          = oak_log.png
+log_top           = oak_log_top.png
+leaves            = oak_leaves.png（Oak 树叶色 tint）
+planks            = oak_planks.png
+glass             = glass.png
+cobblestone       = cobblestone.png
+bedrock           = bedrock.png
+gravel            = gravel.png
+coal_ore          = coal_ore.png
+iron_ore          = iron_ore.png
+snow              = snow.png
+deepslate         = deepslate.png
+tuff              = tuff.png
+diorite           = diorite.png
+andesite          = andesite.png
+granite           = granite.png
+copper_ore        = copper_ore.png
+lava              = lava_still.png（第 1 帧）
+sandstone         = sandstone.png
+clay              = clay.png
+mossy_cobblestone = mossy_cobblestone.png
+stone_bricks      = stone_bricks.png
+ice               = ice.png
+obsidian          = obsidian.png
+gold_ore          = gold_ore.png
+diamond_ore       = diamond_ore.png

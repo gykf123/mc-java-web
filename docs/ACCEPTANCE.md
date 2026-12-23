@@ -45,7 +45,7 @@
 | 网格重建去重 + 时间预算分批（移动端性能） | ✅ | `frontend/src/render/meshQueue.ts` + `tests/meshQueue.test.ts`（6 项）；245 次请求 → 77 次重建 |
 | 触屏设备像素比 / 视距降级 | ✅ | `renderer.ts`（触屏 dpr 上限 1.25，`?dpr=` 可覆盖）、`hud.ts`（触屏视距默认 2）；iPad 真机 FPS 待用户实测 |
 | 图集 + NearestFilter + 关闭 mipmap | ✅ | `frontend/tests/uv.test.ts`；`atlas.ts` |
-| 真实 16x16 开源贴图 atlas（非程序化色块） | ✅ | `frontend/public/textures/atlas.png`（256x32，32 槽位，13105 字节）来自 Pixel Perfection（CC-BY-SA 4.0）；后 15 槽位为同包贴图调色改编（见 `CREDITS.txt`）；`frontend/tests/atlasPack.test.ts` 5 项通过；`tools/build-atlas.py --no-download` 重生成与仓库产物字节一致；`dist/textures/atlas.png` 随构建复制 |
+| 原版 16x16 官方贴图 atlas（非程序化色块） | ✅ | `frontend/public/textures/atlas.png`（256x32，32 槽位，14441 字节）逐格取自 Minecraft Java Edition 1.21.4 官方客户端原版贴图；灰度 tint 贴图按原版 biome 默认色乘算（见 `CREDITS.txt`）；`frontend/tests/atlasPack.test.ts` 5 项通过；`tools/build-atlas.py --jar <官方jar>` 可离线复现；`dist/textures/atlas.png` 随构建复制 |
 | 卸载区块释放 GPU 资源 | ✅ | `Renderer.removeChunk()` 逐个 dispose；代码审查 |
 | WASD / 空格跳 / Shift 潜行 / Ctrl·R 疾跑 | ✅ | `frontend/tests/controls.test.ts`（13 项）+ E2E |
 | 鼠标锁定 + 灵敏度 + 滚轮/数字键切栏 | ✅ | 同上 |

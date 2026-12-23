@@ -14,7 +14,7 @@
 ### 特性
 
 - **浏览器即客户端**：WebGL2 渲染，区块网格化（相邻面剔除 + 按区块合并）在 Web Worker 中完成，图集纹理最近邻采样。
-- **真实 16x16 方块贴图**：图集来自开源贴图包 [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0），**不使用任何 Mojang 官方素材**；可用 `tools/build-atlas.py` 从上游重新生成（见[贴图来源与许可](#贴图来源与许可)）。
+- **原版 16x16 方块贴图**：图集直接取自 Minecraft Java Edition 1.21.4 官方客户端原版贴图，观感与游戏内一致；可用 `tools/build-atlas.py` 从官方客户端 jar 重新生成（见[贴图来源与许可](#贴图来源与许可)）。
 - **F3 调试面板**：显示坐标 / 区块坐标 / 朝向 / 当前 biome / 目标方块 id 与名称，方便核对客户端渲染与服务器实际地形是否一致（live 与 paper 两种模式的 biome 都来自服务器真实数据）。
 - **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
 - **挖掘有进度与裂纹**：按住左键按方块硬度累积进度（石头 1.5s、黑曜石 50s、基岩不可破坏），播放 10 级破坏裂纹，满格才真正破坏。
@@ -347,15 +347,15 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 
 ## 贴图来源与许可
 
-前端方块图集 `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，每格 16x16，共 32 槽位）由
-[Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection) 合成，
-作者 Hugh "XSSheep" Rutland，许可 **CC-BY-SA 4.0**（署名与相同方式共享）。
+前端方块图集 `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，每格 16x16，共 32 槽位）
+直接取自 **Minecraft Java Edition 1.21.4 官方客户端** `assets/minecraft/textures/block/*.png`，
+为 Mojang Studios / Microsoft 的原版美术资产；不使用任何第三方材质包。
 
-- 本项目**不包含、不分发**任何 Mojang 官方素材。
-- 32 个槽位中，前 17 个直接取上游同名贴图；后 15 个（`deepslate` / `tuff` / `diorite` / `andesite` / `granite` / `copper_ore` / `lava` / `sandstone` / `clay` / `mossy_cobblestone` / `stone_bricks` / `ice` / `obsidian` / `gold_ore` / `diamond_ore`）上游无完全对应贴图，按 CC-BY-SA 4.0 允许的方式用同包内相近贴图调色改编（映射与调色系数见 `tools/build-atlas.py` 的 `MAP` / `TINT` / `ORE_OVERLAYS`）。
-- 图集可复现：`python3 tools/build-atlas.py`（需 Python 3 + Pillow；默认下载上游原始贴图到 `.cache/texpack/raw` 再合成，`--no-download` 复用已有原始贴图）。
+- 32 个槽位逐一对应原版同名方块贴图（映射见 `tools/build-atlas.py` 的 `MAP` 与 `CREDITS.txt`）。
+- `grass_top` / `leaves` / `water` 在原版中是灰度 tint 贴图，合成时按游戏内默认 biome 色乘算，保持原版绿色草地 / 树叶与蓝色水面；`water` / `lava` 动画条取第 1 帧。
+- 图集可复现：`python3 tools/build-atlas.py`（需 Python 3 + Pillow；默认下载官方 1.21.4 客户端 jar 并校验 SHA-1，缓存到 `.cache/texpack/`；`--jar <路径>` 复用本地官方客户端 jar 离线生成）。
 - 图集槽位顺序必须与 `frontend/src/world/blocks.ts` 的 `TILE_NAMES` 一致，`frontend/tests/atlasPack.test.ts` 会校验图集尺寸、槽位数量与透明通道。
-- 署名与许可全文见 `frontend/public/textures/CREDITS.txt`（随构建产物一起发布）。
+- 来源与逐格映射见 `frontend/public/textures/CREDITS.txt`（随构建产物一起发布）。
 
 ---
 
@@ -389,8 +389,8 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 本项目是独立的第三方开源项目，与 Mojang Studios、Microsoft 及其关联公司**无关**，
 未获得其认可、赞助或授权。Minecraft 是 Mojang Studios 的商标。
 
-本项目不包含、不分发任何 Mojang 的游戏资源（纹理、音效、代码）；
-使用者需自行确保对目标服务器的连接符合该服务器的规则与所在地区的法律。
+本项目前端方块图集取自 Minecraft Java Edition 官方客户端的原版方块纹理（版权归 Mojang Studios / Microsoft 所有，见[贴图来源与许可](#贴图来源与许可)），
+不含官方代码与音效；使用者需自行确保对贴图及目标服务器的连接符合相应规则与所在地区的法律。
 
 ## License
 
