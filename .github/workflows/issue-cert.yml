@@ -1,0 +1,42 @@
+name: Issue TLS Cert
+
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: '证书域名'
+        required: true
+        default: 'ws.jint.cc.cd'
+
+permissions:
+  contents: read
+
+jobs:
+  cert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install certbot
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq certbot python3-certbot-dns-cloudflare
+
+      - name: Issue cert (Cloudflare DNS-01)
+        env:
+          CF_DNS_API_TOKEN: ${{ secrets.CF_DNS_API_TOKEN }}
+          DOMAIN: ${{ inputs.domain }}
+        run: |
+          mkdir -p /tmp/cf
+          printf 'dns_cloudflare_api_token = %s\n' "$CF_DNS_API_TOKEN" > /tmp/cf/cf.ini
+          chmod 600 /tmp/cf/cf.ini
+          sudo certbot certonly --non-interactive --agree-tos --register-unsafely-without-email \
+            --dns-cloudflare --dns-cloudflare-credentials /tmp/cf/cf.ini --dns-cloudflare-propagation-seconds 30 \
+            --config-dir "$PWD/le" --work-dir "$PWD/le-work" --logs-dir "$PWD/le-logs" -d "$DOMAIN"
+          sudo openssl pkcs12 -export -name mcweb -out "$PWD/relay.p12" \
+            -inkey "$PWD/le/live/$DOMAIN/privkey.pem" -in "$PWD/le/live/$DOMAIN/fullchain.pem" \
+            -passout pass:jintrelay
+          sudo chown "$(id -u):$(id -g)" relay.p12
+          ls -la relay.p12
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-tls
+          path: relay.p12
+          if-no-files-found: error
