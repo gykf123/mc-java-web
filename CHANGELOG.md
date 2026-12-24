@@ -21,7 +21,10 @@
 - **太阳阴影 / 投影**：自建 1024² 深度 pass（正交相机沿太阳方向覆盖玩家周围 ±44 格），
   方块与水面材质 `onBeforeCompile` 注入 3×3 PCF 深度比较，被遮挡区域压暗；树叶/玻璃按
   alphaTest 镂空投影、实体投影；太阳方向/玩家移动 2 格/区块变化时按需重渲染，夜晚与
-  太阳贴近地平线时自动淡出；`frontend/src/render/shadow.ts` 纯逻辑 + `tests/shadow.test.ts` 5 项。
+  太阳贴近地平线时自动淡出；桌面默认开启、触屏设备默认关闭（`?shadow=1` / `?shadow=0` 可强制覆盖）；
+  `frontend/src/render/shadow.ts` 纯逻辑 + `tests/shadow.test.ts` 5 项；720p 软件光栅 FPS 对照见 `docs/BENCHMARK.md` 2.3。
+- **长稳测试脚本**：`frontend/e2e/longrun.mjs`（`npm run e2e:longrun`）周期采样 FPS / JS 堆 / 区块数，
+  30 分钟挂机结果写入 `docs/BENCHMARK.md` 2.3（堆 24.9→24.0MB、区块恒 49、0 报错）。
 - **内置像素字体**：引入 Monocraft（SIL OFL 1.1）像素字体拉丁/符号子集
   `frontend/src/assets/fonts/monocraft.woff2`（3.7KB，`tools/build-font.py` 从官方 release
   下载并校验 SHA-256 后子集化可复现，许可文本 `OFL.txt` 随仓库分发），`--font-pixel` 首位，

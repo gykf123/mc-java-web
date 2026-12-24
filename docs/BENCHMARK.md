@@ -1,7 +1,7 @@
 # 性能基准 / Benchmark
 
 > 本文件的数字全部来自仓库内可复跑的脚本，不是估算值。
-> 复跑方式见第 6 节；原始数据保存在 `.cache/bench/bench.json` 与 `.cache/e2e/results.json`（`.cache/` 已 gitignore）。
+> 复跑方式见第 6 节；原始数据保存在 `.cache/bench/bench.json`、`.cache/bench/longrun.jsonl` 与 `.cache/e2e/results.json`（`.cache/` 已 gitignore）。
 
 ---
 
@@ -88,6 +88,40 @@
 > AO 的计算发生在 Worker 网格化阶段，不进入每帧渲染路径。
 > 复跑命令：`E2E_GW_PORT=3101 E2E_FE_PORT=5191 node e2e/bench.mjs`。
 
+### 2.3 2026-12-22 复测（30 分钟长稳 + 太阳阴影 FPS 对照）
+
+本轮加入太阳方向阴影 pass（1024² 深度图 + 3×3 PCF），因此同时测了**阴影开销**与**长时间稳定性**。
+注意 2.1 / 2.2 节的 FPS 是**加入阴影之前**的数字，与本节不可直接横比。
+
+**（a）30 分钟长稳**（`frontend/e2e/longrun.mjs`，1280×720，视距 3，桌面默认开阴影，挂机 + 每 5 分钟前进/转视角一次）
+
+| 指标 | 值 |
+|---|---|
+| 时长 / 样本 | 1812 s / 60 个样本（每 30 s 一次，FPS 采样窗 2 s） |
+| FPS 最低 / 平均 / 最高 | 13.4 / 28.0 / 36.0 |
+| JS 堆 起始 → 结束（峰值） | 24.9 MB → 24.0 MB（峰值 33.4 MB） |
+| 区块数 | 全程 49（无增长） |
+| 页面异常 / console error | 0 |
+
+> ⚠️ **口径说明**：本次长稳采集期间，同一台机器上并行跑了若干 Xvfb 截图与对照脚本（用于验证阴影/字体/暂停菜单），
+> FPS 低谷（13.4）出现在这些并发时段，属于负载噪声；无并发时的阴影 FPS 见下表 (b)。
+> 稳定性结论看「堆与区块数不增长、0 报错」，FPS 只作下限参考。
+> 复跑：`LONGRUN_HEADED=1 xvfb-run -a -s "-screen 0 1280x720x24" DURATION=1800 SAMPLE=30 E2E_GW_PORT=3201 E2E_FE_PORT=5301 node e2e/longrun.mjs`
+> （本环境 Chromium headless 下无法建立 WebGL 上下文，故用 xvfb + 有头模式；结果写 `.cache/bench/longrun.jsonl` 与 `longrun-summary.json`。）
+
+**（b）太阳阴影 FPS 对照**（无并发，1280×720，视距 3，SwiftShader 软件光栅）
+
+| 场景 | 平均 FPS | 说明 |
+|---|---|---|
+| 正午（`setWorldTime(6000)`，阴影开） | **19.2** | 额外 1024² 深度 pass + 每像素 3×3 PCF 采样 |
+| 夜晚（`setWorldTime(18000)`，阴影自动淡出） | **27.0** | 不跑深度 pass、强度为 0 |
+| 对照：2.2 节无阴影版正午 | 55.6 | 加阴影前、且为 AO 后同机采集，仅作量级参考 |
+
+> 软件光栅下阴影把 720p 正午帧率拉低了约三成（27 → 19 FPS 量级）——CPU 光栅对额外全屏 pass 与 9 次纹理采样非常敏感；
+> 真实 GPU 上这部分是填充率/采样开销，预计影响小得多，**待真机复测**。
+> 因此渲染器做了开关：桌面默认开、触屏设备默认关（`isTouchDevice()`），URL 参数 `?shadow=1` / `?shadow=0` 可强制覆盖
+> （`renderer.ts` 构造函数读取；关闭时 `shadowUniforms.strength = 0` 且不渲染深度 pass）。
+
 ---
 
 ## 3. 端到端功能回归（同一环境的 E2E 运行）
@@ -126,7 +160,9 @@
 
 | 项 | 状态 | 原因 |
 |---|---|---|
-| 真实 GPU（NVIDIA/AMD/Intel）1080p 60FPS | ⏳ 待测 | 本环境无 GPU，只能软件光栅 |
+| 真实 GPU（NVIDIA/AMD/Intel）1080p 60FPS | ⏳ 待测 | 本环境无 GPU，只能软件光栅；阴影后 1080p 与真实 GPU 帧率均未采集 |
+| 阴影开启后的 1080p 基准 | ⏳ 待测 | 2.3(b) 只测了 720p 对照；无 GPU 下 1080p 软件光栅帧率已无参考意义 |
+| 长时稳定性（30 分钟+） | ✅ 已测 | 见 2.3(a)：1812 s / 60 样本 / 堆不增长 / 0 报错（采集时有并发负载，FPS 仅下限参考） |
 | VPS 上 32 并发会话的 CPU/内存/带宽曲线 | ⏳ 待 VPS | 用户尚未提供 VPS |
 | 真实服务器（live 模式）区块流式转发的首屏与吞吐 | ⏳ 待凭据 | 目标服务器需先 `/login`，账号待用户提供 |
 | Paper 插件在真实服务端的 TPS 影响 | ⏳ 待环境 | 需真实 Paper 服务端；插件已离线编译通过 |
@@ -150,6 +186,10 @@ npm --prefix frontend run bench
 # 3) 跑端到端功能回归（自动起网关 offline + vite dev 5173）
 npm --prefix frontend run e2e
 # 输出：控制台 PASS/FAIL 列表 + .cache/e2e/
+
+# 4) 跑 30 分钟长稳（自动起网关 offline + vite preview；DURATION/SAMPLE 可覆盖）
+LONGRUN_HEADED=1 xvfb-run -a -s "-screen 0 1280x720x24" DURATION=1800 SAMPLE=30 E2E_GW_PORT=3201 E2E_FE_PORT=5301 npm --prefix frontend run e2e:longrun
+# 输出：每 30 s 一行 JSON + 末行 SUMMARY + .cache/bench/longrun.jsonl / longrun-summary.json
 ```
 
 复跑时如果要使用本机真实 GPU，请显式设置环境变量 `BENCH_HARDWARE_GL=1`：

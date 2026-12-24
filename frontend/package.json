@@ -12,7 +12,8 @@
     "test": "vitest run",
     "e2e": "node e2e/smoke.mjs",
     "e2e:touch": "node e2e/touch.mjs",
-    "bench": "node e2e/bench.mjs"
+    "bench": "node e2e/bench.mjs",
+    "e2e:longrun": "node e2e/longrun.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

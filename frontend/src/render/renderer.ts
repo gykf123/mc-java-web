@@ -139,6 +139,8 @@ export class Renderer {
     bias: { value: SHADOW_BIAS },
   }
   private shadowDirty = true
+  /** 阴影总开关：桌面默认开；触屏设备默认关（填充率压力大），?shadow=1/0 可强制 */
+  private readonly shadowEnabled: boolean
   private lastShadowSun: [number, number, number] | null = null
   private readonly lastShadowCenter = { x: Number.NaN, y: Number.NaN, z: Number.NaN }
   private readonly avatarMats: THREE.MeshBasicMaterial[]
@@ -183,6 +185,8 @@ export class Renderer {
     const maxDpr = Number.isFinite(dprParam) && dprParam > 0 ? dprParam : isTouchDevice() ? 1.25 : 2
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr))
     this.renderer.setClearColor(SKY_HORIZON, 1)
+    const shadowParam = new URLSearchParams(window.location.search).get('shadow')
+    this.shadowEnabled = shadowParam === '1' ? true : shadowParam === '0' ? false : !isTouchDevice()
     this.renderer.autoClear = true
     // 手臂场景与主场景分两次 render，需手动累加 draw call 统计
     this.renderer.info.autoReset = false
@@ -474,6 +478,10 @@ float mcShadow(vec3 wp) {
 
   /** 渲染太阳阴影深度图（白天按太阳方向；太阳变化/玩家移动/区块变化时才重渲染） */
   private updateShadow(): void {
+    if (!this.shadowEnabled) {
+      this.shadowUniforms.strength.value = 0
+      return
+    }
     const p = skyPalette(this.worldTime)
     const sun = celestialDirection(this.worldTime)
     // 太阳贴近/低于地平线时淡出并停止投影，避免超长阴影与相机在地下的无效投影
