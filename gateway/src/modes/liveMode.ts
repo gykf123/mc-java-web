@@ -273,6 +273,22 @@ export class LiveMode {
       if (p.reason === 3) s.sink.send({ type: 'gamemode', mode: p.gameMode })
     })
 
+    client.on('update_time', (p: { age?: number | bigint; time?: number | bigint; tickDayTime?: boolean }) => {
+      // 1.21.4 的 update_time：tickDayTime=true 时 time 是 0..24000 的世界 tick；
+      // tickDayTime=false 时 time 是 0..1 的一天比例（需乘 24000），age 始终是累计 tick。
+      // 前端按 20 tick/s 本地插值推进，无需服务器高频下发。
+      let ticks: number
+      if (p.tickDayTime === false && p.time !== undefined) {
+        ticks = Number(p.time) * 24000
+      } else {
+        const raw = p.time ?? p.age ?? 0
+        ticks = typeof raw === 'bigint' ? Number(raw % 24000n) : Number(raw)
+      }
+      if (!Number.isFinite(ticks)) return
+      const dayTime = ((ticks % 24000) + 24000) % 24000
+      s.sink.send({ type: 'time', dayTime })
+    })
+
     client.on('kick_disconnect', (p: { reason: unknown }) => {
       if (s.client !== client || s.closed) return
       const reason = this.toPlainText(p.reason).trim() || '（服务器未提供原因）'

@@ -68,6 +68,8 @@ export type ServerMessage =
   | { type: 'teleport'; x: number; y: number; z: number; yaw: number; pitch: number }
   | { type: 'health'; health: number; food: number; saturation: number }
   | { type: 'gamemode'; mode: number }
+  /** 服务器真实世界时间（tick，0..24000）；离线演示模式由前端本地推进 */
+  | { type: 'time'; dayTime: number }
   | { type: 'inventory'; source: 'live' | 'demo'; selected: number; slots: (ItemStackInfo | null)[] }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong'; t: number }

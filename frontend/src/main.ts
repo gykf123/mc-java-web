@@ -11,6 +11,7 @@ import { Hud } from './hud/hud'
 import { loadAtlasTexture, PACK_ATLAS_URL, createCrackTexture } from './textures/atlas'
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER } from './world/blocks'
 import { decodeChunkPayload, chunkKey } from './world/chunk'
+import { TICKS_PER_SECOND, wrapDayTime } from './render/daylight'
 
 const canvas = document.getElementById('viewport') as HTMLCanvasElement | null
 const hudRoot = document.getElementById('hud')
@@ -51,6 +52,12 @@ let firstFrameMs: number | null = null
 let teleportCount = 0
 let lastTeleport: { x: number; y: number; z: number; at: number } | null = null
 let welcomeAt: number | null = null
+
+// 昼夜循环：live/paper 用服务器下发的真实时间 + 20 tick/s 本地插值；
+// offline 演示模式从正午开始本地推进，并明确标注为演示时间（绝不当作服务器真实时间）
+let worldTime = 6000
+let lastServerTimeAt = 0
+let lastAppliedTime = -1
 
 /** 读世界坐标处方块；越界与未加载区块按空气处理 */
 function getBlock(x: number, y: number, z: number): number {
@@ -152,6 +159,8 @@ function onServerMessage(msg: ServerMessage): void {
     case 'welcome': {
       welcomeAt = performance.now()
       mode = msg.mode
+      lastServerTimeAt = 0
+      lastAppliedTime = -1
       chunkBaseY = msg.baseY ?? 0
       selfId = msg.player.id
       renderRadius = msg.renderRadius
@@ -264,6 +273,12 @@ function onServerMessage(msg: ServerMessage): void {
     case 'inventory': {
       // 快捷栏唯一数据来源：服务器背包（live）或演示世界（demo），绝无本地兜底物品
       hud.setInventory(msg)
+      break
+    }
+    case 'time': {
+      // 服务器真实世界时间（仅 live/paper 会下发），据此校正本地插值基准
+      worldTime = wrapDayTime(msg.dayTime)
+      lastServerTimeAt = performance.now()
       break
     }
     case 'error': {
@@ -504,6 +519,20 @@ function update(dt: number): void {
   const eyeBlock = getBlock(Math.floor(p.x), Math.floor(p.y + 1.62), Math.floor(p.z))
   renderer.setEyeInWater(eyeBlock === WATER ? Math.floor(p.y + 1.62) : null)
 
+  // 2.5) 昼夜循环：按 20 tick/s 推进；live/paper 以服务器时间为准并插值到下一包
+  const now = performance.now()
+  if (mode !== 'offline' && lastServerTimeAt > 0) {
+    const elapsedTicks = ((now - lastServerTimeAt) / 1000) * TICKS_PER_SECOND
+    worldTime = wrapDayTime(worldTime + Math.max(0, elapsedTicks))
+    lastServerTimeAt = now
+  } else if (mode === 'offline') {
+    worldTime = wrapDayTime(worldTime + dt * TICKS_PER_SECOND)
+  }
+  if (Math.abs(worldTime - lastAppliedTime) >= 5 || lastAppliedTime < 0) {
+    lastAppliedTime = worldTime
+    renderer.setWorldTime(worldTime)
+  }
+
   // 3) 定时向网关补请求缺失区块（丢包/快速移动）
   if (performance.now() - lastRequestAt > 1500) {
     lastRequestAt = performance.now()
@@ -561,6 +590,13 @@ let lastHeldId: number | null = null
   },
   /** 只读方块查询，供 E2E 断言放置/破坏是否生效 */
   getBlock: (x: number, y: number, z: number) => getBlock(x, y, z),
+  /** 诊断/E2E 用：手动设定世界时间（tick 0..24000），同步主循环基准以免被插值覆盖 */
+  setWorldTime: (tick: number) => {
+    worldTime = wrapDayTime(tick)
+    lastAppliedTime = worldTime
+    lastServerTimeAt = 0
+    renderer.setWorldTime(worldTime)
+  },
   /** 供 E2E 在无指针锁定的无头环境里复现“瞄准→破坏/放置”流程 */
   breakBlock: () => controls?.breakBlock(),
   placeBlock: () => controls?.placeBlock(),

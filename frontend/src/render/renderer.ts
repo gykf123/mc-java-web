@@ -2,6 +2,7 @@
 // 只做「收到网格 → 上传 GPU」这一层，网格化在 Worker 中完成。
 import * as THREE from 'three'
 import { createAtlasTexture } from '../textures/atlas'
+import { skyPalette, celestialDirection, type RGB } from './daylight'
 import { CHUNK_SIZE, WATER, crackStage, blockDef } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
@@ -40,9 +41,11 @@ interface AvatarEntry {
   tyaw: number
 }
 
-const SKY_TOP = new THREE.Color(0x4a7fd4)
 const SKY_HORIZON = new THREE.Color(0xbfd8f2)
 const UNDERWATER = new THREE.Color(0x1b4a78)
+// 天球与日月必须落在相机远裁剪面以内（camera.far 下限 200），否则被裁掉只剩 clearColor
+const SKY_RADIUS = 150
+const CELESTIAL_RADIUS = 140
 
 export class Renderer {
   readonly renderer: THREE.WebGLRenderer
@@ -54,6 +57,12 @@ export class Renderer {
   private readonly waterMat: THREE.MeshBasicMaterial
   private readonly chunkMeshes = new Map<string, THREE.Mesh[]>()
   private readonly sky: THREE.Mesh
+  private readonly skyGeo: THREE.SphereGeometry
+  private readonly sunMesh: THREE.Sprite
+  private readonly moonMesh: THREE.Sprite
+  private readonly sunMat: THREE.SpriteMaterial
+  private readonly moonMat: THREE.SpriteMaterial
+  private worldTime = 6000
   private readonly highlight: THREE.LineSegments
   /** 挖掘裂纹覆盖层（10 级进度，贴图 crack.png 横向 10 格） */
   private readonly crackMesh: THREE.Mesh
@@ -122,8 +131,24 @@ export class Renderer {
       side: THREE.DoubleSide,
     })
 
-    this.sky = this.buildSky()
+    this.skyGeo = this.buildSkyGeometry()
+    this.sky = new THREE.Mesh(
+      this.skyGeo,
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }),
+    )
+    this.sky.frustumCulled = false
     this.scene.add(this.sky)
+    // 原版太阳/月亮是天球上的明暗方形，挂在 sky 组上随相机移动，不受雾影响
+    this.sunMat = new THREE.SpriteMaterial({ color: 0xfff6c0, fog: false, transparent: true, depthWrite: false })
+    this.moonMat = new THREE.SpriteMaterial({ color: 0xe6ecf5, fog: false, transparent: true, depthWrite: false })
+    this.sunMesh = new THREE.Sprite(this.sunMat)
+    this.moonMesh = new THREE.Sprite(this.moonMat)
+    this.sunMesh.scale.set(36, 36, 1)
+    this.moonMesh.scale.set(26, 26, 1)
+    this.sunMesh.renderOrder = 1
+    this.moonMesh.renderOrder = 1
+    this.sky.add(this.sunMesh, this.moonMesh)
+    this.setWorldTime(this.worldTime)
 
     this.highlight = this.buildHighlight()
     this.highlight.visible = false
@@ -207,21 +232,58 @@ export class Renderer {
     this.resize()
   }
 
-  private buildSky(): THREE.Mesh {
-    const geo = new THREE.SphereGeometry(420, 24, 16)
-    const colors: number[] = []
-    const pos = geo.getAttribute('position')
+  private buildSkyGeometry(): THREE.SphereGeometry {
+    const geo = new THREE.SphereGeometry(SKY_RADIUS, 24, 16)
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.getAttribute('position').count * 3), 3))
+    return geo
+  }
+
+  /** 按服务器真实时间（tick，0..24000）更新天空色、雾色、方块受光与日月位置 */
+  setWorldTime(dayTime: number): void {
+    const p = skyPalette(dayTime)
+    this.worldTime = dayTime
+    // 天空球顶点色：地平线 → 天顶渐变
+    const pos = this.skyGeo.getAttribute('position')
+    const col = this.skyGeo.getAttribute('color') as THREE.BufferAttribute
+    const top = p.top
+    const horizon = p.horizon
     const tmp = new THREE.Color()
     for (let i = 0; i < pos.count; i++) {
-      const t = Math.max(0, Math.min(1, pos.getY(i) / 420 * 0.5 + 0.5))
-      tmp.copy(SKY_HORIZON).lerp(SKY_TOP, Math.pow(t, 0.75))
-      colors.push(tmp.r, tmp.g, tmp.b)
+      const t = Math.max(0, Math.min(1, (pos.getY(i) / SKY_RADIUS) * 0.5 + 0.5))
+      const k = Math.pow(t, 0.75)
+      tmp.setRGB(
+        (horizon[0] + (top[0] - horizon[0]) * k) / 255,
+        (horizon[1] + (top[1] - horizon[1]) * k) / 255,
+        (horizon[2] + (top[2] - horizon[2]) * k) / 255,
+      )
+      col.setXYZ(i, tmp.r, tmp.g, tmp.b)
     }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false })
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.frustumCulled = false
-    return mesh
+    col.needsUpdate = true
+
+    // 太阳/月亮：天球内侧，Sprite 始终朝向相机（sky 随相机移动）
+    const sd = celestialDirection(dayTime)
+    const md = celestialDirection(dayTime, true)
+    this.sunMesh.position.set(sd[0] * CELESTIAL_RADIUS, sd[1] * CELESTIAL_RADIUS, sd[2] * CELESTIAL_RADIUS)
+    this.moonMesh.position.set(md[0] * CELESTIAL_RADIUS, md[1] * CELESTIAL_RADIUS, md[2] * CELESTIAL_RADIUS)
+    this.sunMat.opacity = p.sunAlpha
+    this.moonMat.opacity = p.moonAlpha
+    this.sunMesh.visible = p.sunAlpha > 0.01
+    this.moonMesh.visible = p.moonAlpha > 0.01
+
+    // 方块受光：昼夜亮度（水下时保持水下雾，不受天空色影响）
+    const lum = p.light
+    this.opaqueMat.color.setRGB(lum, lum, lum)
+    this.waterMat.color.setRGB(lum, lum, lum)
+    const fog = this.scene.fog as THREE.Fog
+    if (!this.underwater) {
+      const h: RGB = p.horizon
+      this.renderer.setClearColor(new THREE.Color(h[0] / 255, h[1] / 255, h[2] / 255), 1)
+      fog.color.setRGB(h[0] / 255, h[1] / 255, h[2] / 255)
+    }
+  }
+
+  get worldTick(): number {
+    return this.worldTime
   }
 
   private buildHighlight(): THREE.LineSegments {
@@ -319,11 +381,13 @@ export class Renderer {
       fog.far = 24
       this.sky.visible = false
     } else {
-      this.renderer.setClearColor(SKY_HORIZON, 1)
-      fog.color.copy(SKY_HORIZON)
       fog.near = 60
       fog.far = 120
       this.sky.visible = true
+      // 出水后恢复当前昼夜的雾色/天空色
+      const h = skyPalette(this.worldTime).horizon
+      this.renderer.setClearColor(new THREE.Color(h[0] / 255, h[1] / 255, h[2] / 255), 1)
+      fog.color.setRGB(h[0] / 255, h[1] / 255, h[2] / 255)
     }
   }
 
@@ -632,6 +696,8 @@ export class Renderer {
     this.waterMat.dispose()
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
+    this.sunMat.dispose()
+    this.moonMat.dispose()
     this.highlight.geometry.dispose()
     ;(this.highlight.material as THREE.Material).dispose()
     this.crackMesh.geometry.dispose()
