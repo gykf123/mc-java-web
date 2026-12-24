@@ -12,6 +12,8 @@ export interface PlayerState {
   entity?: boolean
   /** 原版实体类型名（如 pig / cow / zombie），用于选择对应的生物模型 */
   entityType?: string
+  /** 正版玩家皮肤 URL（网关从 player_info 的 textures 属性解码），缺失时回退默认 Steve 皮肤 */
+  skinUrl?: string
 }
 
 export interface RemotePlayer extends PlayerState {

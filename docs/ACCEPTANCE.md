@@ -56,6 +56,7 @@
 | F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称；paper 模式 biome 来自插件解析的 `registry_data`（本地 Paper 1.20.4 实测 `minecraft:forest`） |
 | Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；Tab 键已绑定（`preventDefault` 阻止浏览器焦点切换）；E2E `Tab 键切换玩家列表` 断言 hidden → false |
 | HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css`；**快捷栏完全由服务器背包协议驱动**（`window_items` / `set_slot` / `set_cursor_item`），服务器没给物品就显示空手；仅离线演示模式显示并标注「演示物品」 |
+| 真实玩家皮肤 | ✅ | 网关解码 `player_info` 的 `textures` 属性 → `skinUrl`（`gateway/test/skin.test.ts` 4 项）；前端按 URL 加载 64×64 皮肤并套用标准 UV 分面映射，失败回退默认 Steve；真机用拦截皮肤验证：自定义皮肤玩家显示黄头/青身/红腿/蓝臂，未带皮肤的玩家保持 Steve |
 | 经验条 / 等级 | ✅ | 网关解析 1.21.4 `experience` 包 → 前端 HUD 快捷栏上方经验条 + 等级数字（仅服务器数据；离线模式 0 级空条）；真机截图验证 62% / 等级 12 渲染正确 |
 | 其他玩家实体 + 名牌 | ✅ | 离线机器人；live 模式解析 `player_info`/`spawn_entity`（1.21.4 实体类型 varint → 类型名）；真人玩家套用官方默认 Steve 皮肤（`tests/skin.test.ts`），生物按体型渲染人形/四足/鸡/蜘蛛/苦力怕/通用盒子 + 中文名牌，四肢随移动摆动（`tests/mobs.test.ts`） |
 | 平滑光照 / 洞穴变暗 | ✅ | 垂直天光直射 + 6 邻 BFS 水平扩散 + 顶点 4 格平滑（`render/lighting.ts`）；`tests/lighting.test.ts` 7 项（顶盖下变暗、洞口透光衰减、水域逐格衰减、顶点平滑）；真机地表 49 区块加载 856ms、0 报错 |

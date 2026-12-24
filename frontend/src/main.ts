@@ -112,6 +112,7 @@ const toAvatars = (): RemoteAvatar[] =>
     yaw: p.yaw,
     entity: p.entity,
     entityType: p.entityType,
+    skinUrl: p.skinUrl,
   }))
 
 function syncAvatars(): void {
@@ -240,8 +241,25 @@ function onServerMessage(msg: ServerMessage): void {
       break
     }
     case 'players': {
+      // player_info 只带名字/皮肤（坐标为 0），保留此前 player_move/spawn 的实时位置与实体身份
+      const next = new Map<string, PlayerState>()
+      for (const p of msg.players) {
+        if (p.id === selfId) continue
+        const prev = remotePlayers.get(p.id)
+        next.set(p.id, {
+          ...p,
+          x: prev?.x ?? p.x,
+          y: prev?.y ?? p.y,
+          z: prev?.z ?? p.z,
+          yaw: prev?.yaw ?? p.yaw,
+          pitch: prev?.pitch ?? p.pitch,
+          entity: prev?.entity ?? p.entity,
+          entityType: prev?.entityType ?? p.entityType,
+          skinUrl: p.skinUrl ?? prev?.skinUrl,
+        })
+      }
       remotePlayers.clear()
-      for (const p of msg.players) if (p.id !== selfId) remotePlayers.set(p.id, p)
+      for (const [id, p] of next) remotePlayers.set(id, p)
       syncAvatars()
       break
     }
@@ -253,6 +271,7 @@ function onServerMessage(msg: ServerMessage): void {
         ...msg.player,
         entity: msg.player.entity ?? prev?.entity,
         entityType: msg.player.entityType ?? prev?.entityType,
+        skinUrl: msg.player.skinUrl ?? prev?.skinUrl,
       })
       syncAvatars()
       break

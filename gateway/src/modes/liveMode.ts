@@ -17,6 +17,7 @@ import {
   toInventorySlots,
 } from '../world/hotbar.js'
 import type { ClientMessage, PlayerState, RemotePlayer, ServerMessage, InventorySlot } from '../protocol/messages.js'
+import { parseSkinUrl, type GameProfileProperty } from '../protocol/skin.js'
 import type { SessionSink } from './offlineMode.js'
 
 const require = createRequire(import.meta.url)
@@ -218,14 +219,19 @@ export class LiveMode {
       s.sink.send({ type: 'teleport', x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch })
     })
 
-    client.on('player_info', (packet: { action: number; data: Array<{ uuid: string; player?: { name: string }; gamemode?: number }> }) => {
+    client.on('player_info', (packet: { action: number; data: Array<{ uuid: string; player?: { name: string; properties?: GameProfileProperty[] }; gamemode?: number }> }) => {
       const players: RemotePlayer[] = packet.data
         .filter((d) => d.player?.name && d.uuid !== s.state.id)
-        .map((d) => ({
-          id: d.uuid,
-          name: d.player!.name,
-          x: 0, y: 0, z: 0, yaw: 0, pitch: 0,
-        }))
+        .map((d) => {
+          // 正版玩家带 textures 属性（base64 JSON），解出皮肤 URL 供前端加载；离线玩家没有则留空
+          const skinUrl = parseSkinUrl(d.player!.properties)
+          return {
+            id: d.uuid,
+            name: d.player!.name,
+            x: 0, y: 0, z: 0, yaw: 0, pitch: 0,
+            ...(skinUrl ? { skinUrl } : {}),
+          }
+        })
       if (players.length) s.sink.send({ type: 'players', players })
     })
 

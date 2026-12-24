@@ -11,7 +11,7 @@ import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
 import { HandAnimator, buildBlockGeometry, swingCurve } from './hand'
 import { mobSpec, limbSwing, limbAngle, type MobSpec } from './mobs'
-import { BOX_FACE_ORDER, STEVE_UV, faceToUv, type SkinPart } from './skin'
+import { BOX_FACE_ORDER, STEVE_UV, faceToUv, normalizeSkinUrl, type SkinPart } from './skin'
 
 /** 官方默认皮肤（Steve）贴图地址；Vite 会把 public/ 原样复制到 dist/ */
 export const SKIN_TEXTURE_URL = './textures/steve.png'
@@ -51,6 +51,8 @@ export interface RemoteAvatar {
   entity?: boolean
   /** 原版实体类型名（如 pig / cow / zombie），用于选择生物模型 */
   entityType?: string
+  /** 正版玩家皮肤 URL（服务器 player_info 下发），缺失时回退默认 Steve 皮肤 */
+  skinUrl?: string
 }
 
 interface AvatarEntry {
@@ -67,6 +69,8 @@ interface AvatarEntry {
   phase: number
   lastX: number
   lastZ: number
+  /** 当前模型使用的皮肤 URL（变更时重建模型） */
+  skinUrl?: string
 }
 
 /** Steve 皮肤按部位拆出的 6 面共享材质（仅真人玩家使用） */
@@ -110,9 +114,12 @@ export class Renderer {
   private readonly avatarMats: THREE.MeshBasicMaterial[]
   /** 生物材质按颜色缓存（同色生物共享一个材质） */
   private readonly mobMatCache = new Map<number, THREE.MeshBasicMaterial>()
-  /** 官方 Steve 皮肤材质（加载成功后可用；未加载时玩家回退纯色） */
-  private skinMats: SkinMaterials | null = null
+  /** 官方默认 Steve 皮肤材质（未加载或玩家无自定义皮肤时使用） */
+  private defaultSkin: SkinMaterials | null = null
   private skinTex: THREE.Texture | null = null
+  /** 服务器下发的玩家自定义皮肤：按 URL 缓存材质，加载失败回退默认皮肤 */
+  private readonly customSkins = new Map<string, SkinMaterials>()
+  private readonly pendingSkins = new Set<string>()
   private readonly clock = new THREE.Clock()
   private readonly stats: RenderStats
   private frames = 0
@@ -606,12 +613,8 @@ export class Renderer {
     return m
   }
 
-  /**
-   * 设置官方 Steve 皮肤（64x64 标准第一层布局）。
-   * 把每个部位 6 个面按 UV 切成独立子纹理；已存在的真人玩家会重建以套用新皮肤。
-   */
-  setSkinTexture(tex: THREE.Texture): void {
-    if (this.skinTex === tex) return
+  /** 把 64x64 皮肤贴图按标准第一层布局切成 4 部位 × 6 面共享材质 */
+  private buildSkinMaterials(tex: THREE.Texture): SkinMaterials {
     tex.flipY = false
     tex.magFilter = THREE.NearestFilter
     tex.minFilter = THREE.NearestFilter
@@ -631,8 +634,48 @@ export class Renderer {
         return new THREE.MeshBasicMaterial({ map: sub })
       })
     }
-    this.skinMats = mats
+    return mats
+  }
+
+  /**
+   * 设置官方 Steve 皮肤（64x64 标准第一层布局）。
+   * 把每个部位 6 个面按 UV 切成独立子纹理；已存在的真人玩家会重建以套用新皮肤。
+   */
+  setSkinTexture(tex: THREE.Texture): void {
+    if (this.skinTex === tex) return
+    this.defaultSkin = this.buildSkinMaterials(tex)
     this.skinTex = tex
+    this.rebuildPlayers()
+  }
+
+  /** 为某个玩家解析皮肤材质：有自定义 URL 且已加载则用自定义，否则回退默认 Steve */
+  private skinFor(url?: string): SkinMaterials | null {
+    const u = normalizeSkinUrl(url)
+    if (!u) return this.defaultSkin
+    const cached = this.customSkins.get(u)
+    if (cached) return cached
+    if (!this.pendingSkins.has(u)) {
+      this.pendingSkins.add(u)
+      void loadSkinTexture(u).then((tex) => {
+        this.pendingSkins.delete(u)
+        if (!tex) return
+        this.customSkins.set(u, this.buildSkinMaterials(tex))
+        this.rebuildPlayers()
+      })
+    }
+    return this.defaultSkin
+  }
+
+  private disposeSkinMats(mats: SkinMaterials): void {
+    for (const part of Object.keys(mats) as SkinPart[]) {
+      for (const m of mats[part]) {
+        m.map?.dispose()
+        m.dispose()
+      }
+    }
+  }
+
+  private rebuildPlayers(): void {
     const list = this.lastPlayers
     if (list.length) {
       this.setRemotePlayers([])
@@ -641,7 +684,7 @@ export class Renderer {
   }
 
   /** 按生物规格构建模型：玩家/人形/四足/鸡/蜘蛛/苦力怕/通用，附名牌与可摆动四肢 */
-  private buildAvatar(spec: MobSpec, isPlayer: boolean, label: string): { group: THREE.Group; sprite: THREE.Sprite; texture: THREE.CanvasTexture; limbs: THREE.Object3D[] } {
+  private buildAvatar(spec: MobSpec, isPlayer: boolean, label: string, skinUrl?: string): { group: THREE.Group; sprite: THREE.Sprite; texture: THREE.CanvasTexture; limbs: THREE.Object3D[] } {
     const group = new THREE.Group()
     const model = new THREE.Group()
     group.add(model)
@@ -665,8 +708,8 @@ export class Renderer {
     let labelY = 2.15
 
     if (isPlayer) {
-      // 真人玩家：优先官方 Steve 皮肤，未加载时回退纯色盒子人
-      const skin = this.skinMats
+      // 真人玩家：优先服务器下发的自定义皮肤 → 官方默认 Steve 皮肤 → 纯色盒子人
+      const skin = this.skinFor(skinUrl)
       const [skinMat, cloth, pants, hair] = this.avatarMats
       const legMat = skin ? skin.leg : pants
       const bodyMat = skin ? skin.body : cloth
@@ -775,40 +818,49 @@ export class Renderer {
     return { group, sprite, texture, limbs }
   }
 
+  private removeAvatar(id: string, entry: AvatarEntry): void {
+    this.scene.remove(entry.group)
+    entry.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose()
+    })
+    entry.sprite.material.dispose()
+    entry.texture.dispose()
+    this.avatars.delete(id)
+  }
+
   /** 全量同步远程玩家列表：新增/更新目标位置，消失的立即释放 GPU 资源 */
   setRemotePlayers(list: RemoteAvatar[]): void {
     this.lastPlayers = list
     const seen = new Set<string>()
     for (const p of list) {
       seen.add(p.id)
+      const skinUrl = normalizeSkinUrl(p.skinUrl)
       const existing = this.avatars.get(p.id)
       if (existing) {
-        existing.tx = p.x
-        existing.ty = p.y
-        existing.tz = p.z
-        existing.tyaw = p.yaw
-        continue
+        if (existing.skinUrl === skinUrl) {
+          existing.tx = p.x
+          existing.ty = p.y
+          existing.tz = p.z
+          existing.tyaw = p.yaw
+          continue
+        }
+        // 皮肤 URL 变化（自定义皮肤到达/切换）：释放旧模型后重建
+        this.removeAvatar(p.id, existing)
       }
       const spec = mobSpec(p.entityType)
       const label = p.entity ? (p.entityType ? spec.label : `实体 #${p.id.slice(0, 6)}`) : p.name
-      const { group, sprite, texture, limbs } = this.buildAvatar(spec, !p.entity, label)
+      const { group, sprite, texture, limbs } = this.buildAvatar(spec, !p.entity, label, skinUrl)
       group.position.set(p.x, p.y, p.z)
       group.rotation.y = (-p.yaw * Math.PI) / 180
       this.scene.add(group)
       this.avatars.set(p.id, {
         group, sprite, texture, tx: p.x, ty: p.y, tz: p.z, tyaw: p.yaw,
-        limbs, phase: 0, lastX: p.x, lastZ: p.z,
+        limbs, phase: 0, lastX: p.x, lastZ: p.z, skinUrl,
       })
     }
     for (const [id, entry] of [...this.avatars]) {
       if (seen.has(id)) continue
-      this.scene.remove(entry.group)
-      entry.group.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.geometry.dispose()
-      })
-      entry.sprite.material.dispose()
-      entry.texture.dispose()
-      this.avatars.delete(id)
+      this.removeAvatar(id, entry)
     }
   }
 
@@ -959,15 +1011,13 @@ export class Renderer {
     for (const m of this.avatarMats) m.dispose()
     for (const m of this.mobMatCache.values()) m.dispose()
     this.mobMatCache.clear()
-    if (this.skinMats) {
-      for (const part of Object.keys(this.skinMats) as SkinPart[]) {
-        for (const m of this.skinMats[part]) {
-          m.map?.dispose()
-          m.dispose()
-        }
-      }
-      this.skinMats = null
+    if (this.defaultSkin) {
+      this.disposeSkinMats(this.defaultSkin)
+      this.defaultSkin = null
     }
+    for (const mats of this.customSkins.values()) this.disposeSkinMats(mats)
+    this.customSkins.clear()
+    this.pendingSkins.clear()
     this.skinTex?.dispose()
     this.atlas.dispose()
     this.opaqueMat.dispose()

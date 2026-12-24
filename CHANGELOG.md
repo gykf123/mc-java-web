@@ -18,6 +18,9 @@
 
 ### 新增
 
+- **真实玩家皮肤**：网关从 `player_info` 的 `textures` 属性（base64 JSON）解出皮肤 URL（强制 https，
+  `gateway/src/protocol/skin.ts`）；前端按 URL 加载并缓存（`Renderer.skinFor`），套用与默认 Steve 相同的
+  64×64 UV 分面映射，加载失败回退默认皮肤；`players`/`player_move` 消息合并时保留已有位置与 `skinUrl`。
 - **平滑光照 / 洞穴变暗**：`frontend/src/render/lighting.ts` 新增天光传播（垂直直射 + 6 邻 BFS 水平扩散，
   水/树叶/玻璃每格衰减 1）与顶点 4 格平滑；`mesher.ts` 将天光亮度与 AO 相乘写入顶点色，
   封闭洞穴自然变暗、洞口有光线渐变；`tests/lighting.test.ts` 7 项。

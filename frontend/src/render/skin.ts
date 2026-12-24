@@ -63,3 +63,14 @@ export function faceToUv(rect: FaceRect): { offsetX: number; offsetY: number; re
     repeatY: rect.h / SKIN_SIZE,
   }
 }
+
+/**
+ * 规范化服务器下发的皮肤 URL：只接受 http/https，http 升级为 https（避免混合内容被拦），
+ * 其他协议 / 空值一律丢弃（调用方回退默认皮肤）。
+ */
+export function normalizeSkinUrl(url?: string | null): string | undefined {
+  if (!url) return undefined
+  const u = url.trim()
+  if (!/^https?:\/\/\S+$/i.test(u)) return undefined
+  return u.replace(/^http:\/\//i, 'https://')
+}

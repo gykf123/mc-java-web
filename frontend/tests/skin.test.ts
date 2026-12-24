@@ -1,6 +1,6 @@
 // 官方默认皮肤 UV 映射单测
 import { describe, expect, it } from 'vitest'
-import { BOX_FACE_ORDER, SKIN_SIZE, STEVE_UV, faceToUv } from '../src/render/skin'
+import { BOX_FACE_ORDER, SKIN_SIZE, STEVE_UV, faceToUv, normalizeSkinUrl } from '../src/render/skin'
 
 describe('官方 Steve 皮肤 UV', () => {
   it('所有面都在 64x64 范围内且不越界', () => {
@@ -40,5 +40,21 @@ describe('官方 Steve 皮肤 UV', () => {
         expect(uv.offsetY + uv.repeatY).toBeLessThanOrEqual(1.0001)
       }
     }
+  })
+})
+
+describe('normalizeSkinUrl', () => {
+  it('http 升级为 https，https 原样保留', () => {
+    expect(normalizeSkinUrl('http://textures.minecraft.net/texture/abc')).toBe('https://textures.minecraft.net/texture/abc')
+    expect(normalizeSkinUrl('https://textures.minecraft.net/texture/abc')).toBe('https://textures.minecraft.net/texture/abc')
+  })
+
+  it('非法协议 / 空值 / 含空白一律丢弃', () => {
+    expect(normalizeSkinUrl(undefined)).toBeUndefined()
+    expect(normalizeSkinUrl('')).toBeUndefined()
+    expect(normalizeSkinUrl('javascript:alert(1)')).toBeUndefined()
+    expect(normalizeSkinUrl('data:image/png;base64,xxx')).toBeUndefined()
+    expect(normalizeSkinUrl('ftp://example.com/a.png')).toBeUndefined()
+    expect(normalizeSkinUrl('https://a b/c')).toBeUndefined()
   })
 })
