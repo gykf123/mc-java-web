@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { createAtlasTexture } from '../textures/atlas'
 import { skyPalette, celestialDirection, type RGB } from './daylight'
+import { buildCloudPixels, cloudDrift, CLOUD_TEX_SIZE } from './clouds'
 import { CHUNK_SIZE, WATER, crackStage, blockDef } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
@@ -62,6 +63,9 @@ export class Renderer {
   private readonly moonMesh: THREE.Sprite
   private readonly sunMat: THREE.SpriteMaterial
   private readonly moonMat: THREE.SpriteMaterial
+  private readonly cloudMesh: THREE.Mesh
+  private readonly cloudMat: THREE.MeshBasicMaterial
+  private readonly cloudTex: THREE.DataTexture
   private worldTime = 6000
   private readonly highlight: THREE.LineSegments
   /** 挖掘裂纹覆盖层（10 级进度，贴图 crack.png 横向 10 格） */
@@ -148,6 +152,28 @@ export class Renderer {
     this.sunMesh.renderOrder = 1
     this.moonMesh.renderOrder = 1
     this.sky.add(this.sunMesh, this.moonMesh)
+    // 原版风格 2D 云层：水平面贴在天球内侧上方，随相机移动 + 按世界时间漂移
+    this.cloudTex = new THREE.DataTexture(buildCloudPixels(), CLOUD_TEX_SIZE, CLOUD_TEX_SIZE, THREE.RGBAFormat)
+    this.cloudTex.magFilter = THREE.NearestFilter
+    this.cloudTex.minFilter = THREE.NearestFilter
+    this.cloudTex.generateMipmaps = false
+    this.cloudTex.wrapS = THREE.RepeatWrapping
+    this.cloudTex.wrapT = THREE.RepeatWrapping
+    this.cloudTex.repeat.set(3, 3)
+    this.cloudTex.needsUpdate = true
+    this.cloudMat = new THREE.MeshBasicMaterial({
+      map: this.cloudTex,
+      transparent: true,
+      opacity: 0.85,
+      fog: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    this.cloudMesh = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), this.cloudMat)
+    this.cloudMesh.rotation.x = -Math.PI / 2
+    this.cloudMesh.position.y = 100
+    this.cloudMesh.renderOrder = 2
+    this.sky.add(this.cloudMesh)
     this.setWorldTime(this.worldTime)
 
     this.highlight = this.buildHighlight()
@@ -270,6 +296,14 @@ export class Renderer {
     this.sunMesh.visible = p.sunAlpha > 0.01
     this.moonMesh.visible = p.moonAlpha > 0.01
 
+    // 云层：按世界时间漂移 + 随昼夜受光变暗，日落后淡出
+    const drift = cloudDrift(dayTime)
+    this.cloudTex.offset.set(drift, drift * 0.35)
+    const cloudLum = Math.max(0.25, p.light)
+    this.cloudMat.color.setRGB(cloudLum, cloudLum, cloudLum)
+    this.cloudMat.opacity = 0.85 * Math.min(1, Math.max(0.25, p.sunAlpha))
+    this.cloudMesh.visible = !this.underwater
+
     // 方块受光：昼夜亮度（水下时保持水下雾，不受天空色影响）
     const lum = p.light
     this.opaqueMat.color.setRGB(lum, lum, lum)
@@ -380,10 +414,12 @@ export class Renderer {
       fog.near = 2
       fog.far = 24
       this.sky.visible = false
+      this.cloudMesh.visible = false
     } else {
       fog.near = 60
       fog.far = 120
       this.sky.visible = true
+      this.cloudMesh.visible = true
       // 出水后恢复当前昼夜的雾色/天空色
       const h = skyPalette(this.worldTime).horizon
       this.renderer.setClearColor(new THREE.Color(h[0] / 255, h[1] / 255, h[2] / 255), 1)
@@ -698,6 +734,9 @@ export class Renderer {
     ;(this.sky.material as THREE.Material).dispose()
     this.sunMat.dispose()
     this.moonMat.dispose()
+    this.cloudMesh.geometry.dispose()
+    this.cloudMat.dispose()
+    this.cloudTex.dispose()
     this.highlight.geometry.dispose()
     ;(this.highlight.material as THREE.Material).dispose()
     this.crackMesh.geometry.dispose()
