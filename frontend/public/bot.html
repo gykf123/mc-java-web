@@ -197,7 +197,7 @@
     var ls = newMeta.layers || [];
     // 默认选最接近机器人高度的层
     if (ls.length){
-      var by = (state && state.bot && state.bot.online) ? state.bot.y : (newMeta.yMin + newMeta.yMax) / 2;
+      var by = (newMeta.defaultY) ? newMeta.defaultY : ((state && state.bot && state.bot.online) ? state.bot.y : (newMeta.yMin + newMeta.yMax) / 2);
       var best = 0, bd = 1e9;
       for (var i=0;i<ls.length;i++){ var d = Math.abs(ls[i].y - by); if (d < bd){ bd = d; best = i; } }
       layerIdx = best;
@@ -211,11 +211,20 @@
     if (!ls.length){ $('yVal').textContent = 'Y = —'; return; }
     $('yVal').textContent = 'Y = ' + ls[layerIdx].y;
   }
-  function setLayerNearestBot(){
-    var ls = layers(); if (!ls.length || !state || !state.bot || !state.bot.online) return;
-    var by = state.bot.y, best = 0, bd = 1e9;
-    for (var i=0;i<ls.length;i++){ var d = Math.abs(ls[i].y - by); if (d < bd){ bd = d; best = i; } }
+  function pickLayerByY(targetY){
+    var ls = layers(); if (!ls.length) return;
+    var best = 0, bd = 1e9;
+    for (var i=0;i<ls.length;i++){ var d = Math.abs(ls[i].y - targetY); if (d < bd){ bd = d; best = i; } }
     if (best !== layerIdx){ layerIdx = best; $('ySlider').value = layerIdx; updateYLabel(); }
+  }
+  function setLayerDefault(){
+    var ls = layers(); if (!ls.length) return;
+    var want = (meta && meta.defaultY) ? meta.defaultY : ((state && state.bot && state.bot.online) ? state.bot.y : (ls[0].y + ls[ls.length-1].y) / 2);
+    pickLayerByY(want);
+  }
+  function setLayerNearestBot(){
+    if (!state || !state.bot || !state.bot.online) return;
+    pickLayerByY(state.bot.y);
   }
 
   // ---------- 轮询 ----------
@@ -228,7 +237,7 @@
         live = true;
         if (meta && meta.ready){
           if ((meta.version || '') !== lastMapVersion || !Object.keys(layerImgs).length) resetLayers(meta);
-          if (!userAdjustedY) setLayerNearestBot();
+          if (!userAdjustedY) setLayerDefault();
         }
         if (meta && meta.avatar && meta.avatar !== avatarUrl){
           avatarUrl = meta.avatar;
@@ -537,12 +546,12 @@
     if (follow && state && state.bot && state.bot.online){ botSmooth = null; }
   });
   $('btnBotY').addEventListener('click', function(){
-    userAdjustedY = false;
+    userAdjustedY = true;
     setLayerNearestBot();
     draw();
   });
   $('btnReset').addEventListener('click', function(){
-    zoom = 1; follow = true; $('followChk').checked = true; botSmooth = null;
+    zoom = 1; follow = true; $('followChk').checked = true; botSmooth = null; userAdjustedY = false; setLayerDefault();
     if (state && state.bot && state.bot.online){ center.x = state.bot.x; center.z = state.bot.z; }
     else if (meta){ center.x = meta.cx; center.z = meta.cz; }
     draw();
