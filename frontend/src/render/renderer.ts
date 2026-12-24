@@ -4,6 +4,8 @@ import * as THREE from 'three'
 import { createAtlasTexture } from '../textures/atlas'
 import { skyPalette, celestialDirection, type RGB } from './daylight'
 import { buildCloudPixels, cloudDrift, CLOUD_TEX_SIZE } from './clouds'
+import { ParticleSystem, MAX_PARTICLES } from './particles'
+import type { TileName } from '../world/blocks'
 import { CHUNK_SIZE, WATER, crackStage, blockDef } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
@@ -66,6 +68,9 @@ export class Renderer {
   private readonly cloudMesh: THREE.Mesh
   private readonly cloudMat: THREE.MeshBasicMaterial
   private readonly cloudTex: THREE.DataTexture
+  private readonly particles = new ParticleSystem()
+  private readonly particleMesh: THREE.InstancedMesh
+  private readonly particleDummy = new THREE.Object3D()
   private worldTime = 6000
   private readonly highlight: THREE.LineSegments
   /** 挖掘裂纹覆盖层（10 级进度，贴图 crack.png 横向 10 格） */
@@ -174,6 +179,14 @@ export class Renderer {
     this.cloudMesh.position.y = 100
     this.cloudMesh.renderOrder = 2
     this.sky.add(this.cloudMesh)
+    // 粒子系统：单个 InstancedMesh 渲染全部碎屑/尘土/水花，无额外 draw call 增长
+    const pGeo = new THREE.BoxGeometry(1, 1, 1)
+    const pMat = new THREE.MeshBasicMaterial({ vertexColors: false, fog: true })
+    this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, MAX_PARTICLES)
+    this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    this.particleMesh.frustumCulled = false
+    this.particleMesh.count = 0
+    this.scene.add(this.particleMesh)
     this.setWorldTime(this.worldTime)
 
     this.highlight = this.buildHighlight()
@@ -318,6 +331,51 @@ export class Renderer {
 
   get worldTick(): number {
     return this.worldTime
+  }
+
+  /** 方块破坏碎屑：由方块调色板的顶/侧/底瓦片取色 */
+  spawnBlockParticles(x: number, y: number, z: number, id: number): void {
+    const def = blockDef(id)
+    const tiles: TileName[] = [def.top, def.side, def.bottom]
+    this.particles.burstBlock(x, y, z, tiles)
+  }
+
+  /** 落地尘土 */
+  spawnLandParticles(x: number, y: number, z: number): void {
+    this.particles.burstLand(x, y, z)
+  }
+
+  /** 入水水花 */
+  spawnSplashParticles(x: number, y: number, z: number): void {
+    this.particles.burstSplash(x, y, z)
+  }
+
+  /** 每帧推进粒子并写入 InstancedMesh（活跃粒子紧凑排布） */
+  private updateParticles(dt: number): void {
+    const alive = this.particles.update(dt)
+    if (alive === 0) {
+      if (this.particleMesh.count !== 0) this.particleMesh.count = 0
+      return
+    }
+    // 跟随昼夜亮度
+    const light = Math.max(0.25, skyPalette(this.worldTime).light)
+    let n = 0
+    const col = new THREE.Color()
+    for (const p of this.particles.items) {
+      if (!p.active) continue
+      const fade = Math.min(1, p.life / Math.min(0.25, p.maxLife))
+      const s = p.size * (0.4 + 0.6 * fade)
+      this.particleDummy.position.set(p.x, p.y, p.z)
+      this.particleDummy.scale.set(s, s, s)
+      this.particleDummy.updateMatrix()
+      this.particleMesh.setMatrixAt(n, this.particleDummy.matrix)
+      col.setRGB(p.r * light, p.g * light, p.b * light)
+      this.particleMesh.setColorAt(n, col)
+      n++
+    }
+    this.particleMesh.count = n
+    this.particleMesh.instanceMatrix.needsUpdate = true
+    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true
   }
 
   private buildHighlight(): THREE.LineSegments {
@@ -671,6 +729,7 @@ export class Renderer {
       const dt = Math.min(0.1, this.clock.getDelta())
       this.update?.(dt, this.clock.elapsedTime)
       this.updateAvatars(dt)
+      this.updateParticles(dt)
       this.renderer.info.reset()
       this.renderer.render(this.scene, this.camera)
       // 第一人称手臂：清深度后叠加渲染，避免手臂穿进方块里
@@ -737,6 +796,9 @@ export class Renderer {
     this.cloudMesh.geometry.dispose()
     this.cloudMat.dispose()
     this.cloudTex.dispose()
+    this.particleMesh.geometry.dispose()
+    ;(this.particleMesh.material as THREE.Material).dispose()
+    this.particles.clear()
     this.highlight.geometry.dispose()
     ;(this.highlight.material as THREE.Material).dispose()
     this.crackMesh.geometry.dispose()

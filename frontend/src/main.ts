@@ -58,6 +58,9 @@ let welcomeAt: number | null = null
 let worldTime = 6000
 let lastServerTimeAt = 0
 let lastAppliedTime = -1
+// 粒子触发用的上一帧状态（落地 / 入水）
+let wasOnGround = false
+let wasInWater = false
 
 /** 读世界坐标处方块；越界与未加载区块按空气处理 */
 function getBlock(x: number, y: number, z: number): number {
@@ -161,6 +164,8 @@ function onServerMessage(msg: ServerMessage): void {
       mode = msg.mode
       lastServerTimeAt = 0
       lastAppliedTime = -1
+      wasOnGround = false
+      wasInWater = false
       chunkBaseY = msg.baseY ?? 0
       selfId = msg.player.id
       renderRadius = msg.renderRadius
@@ -253,8 +258,11 @@ function onServerMessage(msg: ServerMessage): void {
       break
     }
     case 'block_set': {
+      const oldId = getBlock(msg.x, msg.y, msg.z)
       if (setBlock(msg.x, msg.y, msg.z, msg.id)) {
         ensureWorker().postMessage({ type: 'set', x: msg.x, y: msg.y, z: msg.z, id: msg.id } satisfies WorkerIn)
+        // 方块被破坏（变空气）→ 在原位炸出对应方块碎屑
+        if (msg.id === AIR && oldId !== AIR) renderer.spawnBlockParticles(msg.x, msg.y, msg.z, oldId)
       }
       break
     }
@@ -501,6 +509,14 @@ function update(dt: number): void {
   const frozen = !chunkLoaded && performance.now() - freezeSince < 5000
   if (!frozen) ctrl.update(dt)
   const p = ctrl.pose
+  // 粒子：从空中落地扬起尘土；脚/眼进入水时溅起水花
+  if (p.onGround && !wasOnGround && beforePose.y - p.y > 0.12) {
+    renderer.spawnLandParticles(p.x, p.y, p.z)
+  }
+  wasOnGround = p.onGround
+  const feetInWater = getBlock(Math.floor(p.x), Math.floor(p.y + 0.2), Math.floor(p.z)) === WATER
+  if (feetInWater && !wasInWater) renderer.spawnSplashParticles(p.x, p.y, p.z)
+  wasInWater = feetInWater
   if (Math.floor(beforePose.x / CHUNK_SIZE) !== Math.floor(p.x / CHUNK_SIZE) || Math.floor(beforePose.z / CHUNK_SIZE) !== Math.floor(p.z / CHUNK_SIZE)) {
     requestMissingChunks(p.x, p.z)
     pruneChunks(p.x, p.z)
