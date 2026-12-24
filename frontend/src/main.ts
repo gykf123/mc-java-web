@@ -12,6 +12,7 @@ import { loadAtlasTexture, PACK_ATLAS_URL, createCrackTexture } from './textures
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER } from './world/blocks'
 import { decodeChunkPayload, chunkKey } from './world/chunk'
 import { TICKS_PER_SECOND, wrapDayTime } from './render/daylight'
+import { AudioPlayer, soundMaterial } from './render/audio'
 
 const canvas = document.getElementById('viewport') as HTMLCanvasElement | null
 const hudRoot = document.getElementById('hud')
@@ -20,6 +21,19 @@ if (!canvas || !hudRoot || !overlay) throw new Error('页面缺少必要的容�
 
 const hud = new Hud(hudRoot, overlay)
 const renderer = new Renderer(canvas)
+const audio = new AudioPlayer()
+// 浏览器自动播放策略：首次用户手势后解锁 AudioContext 并预取原版音效
+const unlockAudio = (): void => audio.unlock()
+window.addEventListener('pointerdown', unlockAudio, { passive: true })
+window.addEventListener('keydown', (ev) => {
+  unlockAudio()
+  const tag = (ev.target as HTMLElement | null)?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  if (ev.code === 'KeyM') {
+    const muted = audio.toggleMute()
+    hud.toast(muted ? '已静音（M 恢复）' : '已开启音效', 1200)
+  }
+}, { passive: true })
 
 /** 本地体素缓存：区块坐标 -> 16*128*16 的方块 id */
 const voxels = new Map<string, Uint8Array>()
@@ -261,8 +275,13 @@ function onServerMessage(msg: ServerMessage): void {
       const oldId = getBlock(msg.x, msg.y, msg.z)
       if (setBlock(msg.x, msg.y, msg.z, msg.id)) {
         ensureWorker().postMessage({ type: 'set', x: msg.x, y: msg.y, z: msg.z, id: msg.id } satisfies WorkerIn)
-        // 方块被破坏（变空气）→ 在原位炸出对应方块碎屑
-        if (msg.id === AIR && oldId !== AIR) renderer.spawnBlockParticles(msg.x, msg.y, msg.z, oldId)
+        // 方块被破坏（变空气）→ 在原位炸出对应方块碎屑 + 原版破坏音
+        if (msg.id === AIR && oldId !== AIR) {
+          renderer.spawnBlockParticles(msg.x, msg.y, msg.z, oldId)
+          audio.play('break', soundMaterial(oldId))
+        } else if (msg.id !== AIR && oldId === AIR) {
+          audio.play('place', soundMaterial(msg.id))
+        }
       }
       break
     }
@@ -273,6 +292,7 @@ function onServerMessage(msg: ServerMessage): void {
       break
     }
     case 'health': {
+      if (msg.health < localHealth) audio.play('hurt', 'stone', 0.8)
       localHealth = msg.health
       localFood = msg.food
       hud.setHealth(msg.health, msg.food)
@@ -324,6 +344,7 @@ function setupControls(): Controls {
       client.send({ type: 'block_set', x, y, z, id })
     },
     onHotbarSelect: (index) => {
+      audio.play('click', 'stone', 0.5)
       hud.setHotbar(index)
       client?.send({ type: 'select_slot', index })
       const item = hud.selectedItem
@@ -509,14 +530,23 @@ function update(dt: number): void {
   const frozen = !chunkLoaded && performance.now() - freezeSince < 5000
   if (!frozen) ctrl.update(dt)
   const p = ctrl.pose
-  // 粒子：从空中落地扬起尘土；脚/眼进入水时溅起水花
+  // 粒子 + 音效：从空中落地扬起尘土；脚/眼进入水时溅起水花与水花音
   if (p.onGround && !wasOnGround && beforePose.y - p.y > 0.12) {
     renderer.spawnLandParticles(p.x, p.y, p.z)
   }
   wasOnGround = p.onGround
   const feetInWater = getBlock(Math.floor(p.x), Math.floor(p.y + 0.2), Math.floor(p.z)) === WATER
-  if (feetInWater && !wasInWater) renderer.spawnSplashParticles(p.x, p.y, p.z)
+  if (feetInWater && !wasInWater) {
+    renderer.spawnSplashParticles(p.x, p.y, p.z)
+    audio.play('splash', 'stone', 0.75)
+  }
   wasInWater = feetInWater
+  // 脚步声：着地且非潜行时，按水平移动距离节流触发，材质取脚下方块
+  if (p.onGround && !ctrl.isSneaking && !feetInWater) {
+    const moved = Math.hypot(p.x - beforePose.x, p.z - beforePose.z)
+    const under = getBlock(Math.floor(p.x), Math.floor(p.y - 0.1), Math.floor(p.z))
+    audio.maybeStep(performance.now(), moved, soundMaterial(under))
+  }
   if (Math.floor(beforePose.x / CHUNK_SIZE) !== Math.floor(p.x / CHUNK_SIZE) || Math.floor(beforePose.z / CHUNK_SIZE) !== Math.floor(p.z / CHUNK_SIZE)) {
     requestMissingChunks(p.x, p.z)
     pruneChunks(p.x, p.z)

@@ -15,6 +15,7 @@
 
 - **浏览器即客户端**：WebGL2 渲染，区块网格化（相邻面剔除 + 按区块合并）在 Web Worker 中完成，图集纹理最近邻采样。
 - **原版 16x16 方块贴图**：图集直接取自 Minecraft Java Edition 1.21.4 官方客户端原版贴图，观感与游戏内一致；可用 `tools/build-atlas.py` 从官方客户端 jar 重新生成（见[贴图来源与许可](#贴图来源与许可)）。
+- **原版音效**：脚步 / 破坏 / 放置 / 水花 / 受伤 / UI 点击均取自 1.21.4 官方资产索引的 `.ogg`，按方块材质分类（Web Audio 解码 + 变体随机），按 `M` 静音；`tools/build-sounds.py` 可复现生成。
 - **F3 调试面板**：显示坐标 / 区块坐标 / 朝向 / 当前 biome / 目标方块 id 与名称，方便核对客户端渲染与服务器实际地形是否一致（live 与 paper 两种模式的 biome 都来自服务器真实数据）。
 - **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
 - **挖掘有进度与裂纹**：按住左键按方块硬度累积进度（石头 1.5s、黑曜石 50s、基岩不可破坏），播放 10 级破坏裂纹，满格才真正破坏。
@@ -355,6 +356,7 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 - `grass_top` / `leaves` / `water` 在原版中是灰度 tint 贴图，合成时按游戏内默认 biome 色乘算，保持原版绿色草地 / 树叶与蓝色水面；`water` / `lava` 动画条取第 1 帧。
 - 图集可复现：`python3 tools/build-atlas.py`（需 Python 3 + Pillow；默认下载官方 1.21.4 客户端 jar 并校验 SHA-1，缓存到 `.cache/texpack/`；`--jar <路径>` 复用本地官方客户端 jar 离线生成）。
 - 图集槽位顺序必须与 `frontend/src/world/blocks.ts` 的 `TILE_NAMES` 一致，`frontend/tests/atlasPack.test.ts` 会校验图集尺寸、槽位数量与透明通道。
+- 音效 `frontend/public/sounds/*.ogg`（27 个，约 212KB）同源取自官方资产索引 19，按 `sounds.json` 事件映射挑选，由 `tools/build-sounds.py` 复现生成；按 `M` 静音。
 - 来源与逐格映射见 `frontend/public/textures/CREDITS.txt`（随构建产物一起发布）。
 
 ---
@@ -389,8 +391,8 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 本项目是独立的第三方开源项目，与 Mojang Studios、Microsoft 及其关联公司**无关**，
 未获得其认可、赞助或授权。Minecraft 是 Mojang Studios 的商标。
 
-本项目前端方块图集取自 Minecraft Java Edition 官方客户端的原版方块纹理（版权归 Mojang Studios / Microsoft 所有，见[贴图来源与许可](#贴图来源与许可)），
-不含官方代码与音效；使用者需自行确保对贴图及目标服务器的连接符合相应规则与所在地区的法律。
+本项目前端方块图集与交互音效取自 Minecraft Java Edition 官方客户端的原版资产（版权归 Mojang Studios / Microsoft 所有，见[贴图来源与许可](#贴图来源与许可)），
+不含官方代码；使用者需自行确保对这些资产及目标服务器的连接符合相应规则与所在地区的法律。
 
 ## License
 

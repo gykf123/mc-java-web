@@ -43,3 +43,11 @@ ice               = ice.png
 obsidian          = obsidian.png
 gold_ore          = gold_ore.png
 diamond_ore       = diamond_ore.png
+
+============================================================
+sounds/*.ogg — 27 个原版音效（脚步 / 破坏放置 / 水花 / 受伤 / 点击）
+来源：同上，Minecraft Java Edition 1.21.4 官方资产索引 19
+      （minecraft/sounds/*.ogg，经 resources.download.minecraft.net 下载）
+版权所有：Mojang Studios / Microsoft
+说明：由 tools/build-sounds.py 按 sounds.json 事件映射可复现生成；
+      每种方块材质取 2 个变体，play 与 break 复用同一 dig 音。
