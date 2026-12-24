@@ -54,6 +54,7 @@
 | 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E；破坏/放置经网关 `block_set` 往返；左键为按住挖掘 |
 | 挖掘进度 + 裂纹（按方块硬度） | ✅ | `blockHardness()` 硬度表 + `advanceBreak()` 纯函数 + 10 级 `crack.png` 覆盖层（`Renderer.setCrack`）；`frontend/tests/breaking.test.ts` 10 项（含 PNG 10×16 与各级不透明像素递增校验）；E2E `按住挖掘显示裂纹进度层` PASS |
 | 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
+| 暂停菜单（Esc / 触屏「暂停」按钮） | ✅ | 半透明遮罩 + 原版 9-slice 面板：回到游戏 / 音效开关 / 断开连接；暂停时输入屏蔽 + 本地物理冻结（W 按下不动），Esc 与按钮均可关闭；断开回到开始页并可「重新连接」；Xvfb 实机脚本 12 项断言全过（含触屏模式），截图 `pause-menu.png` / `pause-touch.png` |
 | F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称；paper 模式 biome 来自插件解析的 `registry_data`（本地 Paper 1.20.4 实测 `minecraft:forest`） |
 | Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；Tab 键已绑定（`preventDefault` 阻止浏览器焦点切换）；E2E `Tab 键切换玩家列表` 断言 hidden → false |
 | HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css`；**快捷栏完全由服务器背包协议驱动**（`window_items` / `set_slot` / `set_cursor_item`），服务器没给物品就显示空手；仅离线演示模式显示并标注「演示物品」 |

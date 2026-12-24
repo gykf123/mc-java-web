@@ -427,6 +427,62 @@ body {
   border: 2px solid rgba(255, 255, 255, 0.14);
 }
 
+/* ---------- 暂停菜单（Esc） ---------- */
+.pause-menu {
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+.pause-menu[hidden] {
+  display: none;
+}
+.pause-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(340px, 86vw);
+  padding: 20px 20px 14px;
+  text-align: center;
+  border-style: solid;
+  border-width: 12px;
+  border-image: var(--panel-slice) 8 fill / 12px stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 12px 0 rgba(0, 0, 0, 0.45), 0 0 0 2px #000, 0 0 40px rgba(0, 0, 0, 0.6);
+}
+.pause-title {
+  font-size: 16px;
+  color: #fff;
+  text-shadow: 2px 2px 0 var(--mc-shadow);
+}
+.pause-info {
+  font-size: 11px;
+  color: #d8d8d8;
+  word-break: break-all;
+}
+.pause-panel .mc-button {
+  width: 100%;
+}
+.pause-hint {
+  margin-top: 2px;
+  font-size: 10px;
+  color: #c2c2c2;
+  text-shadow: 1px 1px 0 #2a2a2a;
+}
+
+/* 触屏模式右上角暂停按钮（PC 用 Esc）；避开右上角状态条 */
+.touch-pause {
+  top: 46px;
+  right: 14px;
+  width: 52px;
+  height: 52px;
+  font-size: 13px;
+}
+
 /* ---------- 开始页 / 9-slice 面板 ---------- */
 #overlay {
   position: fixed;

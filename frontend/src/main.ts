@@ -29,8 +29,16 @@ window.addEventListener('keydown', (ev) => {
   unlockAudio()
   const tag = (ev.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  if (ev.code === 'Escape') {
+    // 暂停菜单开关：Esc 打开；菜单里再按 Esc 回到游戏（聊天框的 Esc 由 chatInput 自己处理）
+    if (!worldReady || hud.isChatOpen) return
+    if (hud.isPauseOpen) resumeFromPause()
+    else openPauseMenu()
+    return
+  }
   if (ev.code === 'KeyM') {
     const muted = audio.toggleMute()
+    if (hud.isPauseOpen) hud.setSoundLabel(muted)
     hud.toast(muted ? '已静音（M 恢复）' : '已开启音效', 1200)
   }
 }, { passive: true })
@@ -390,7 +398,7 @@ function setupControls(): Controls {
     },
     onLockChange: (locked) => {
       if (!worldReady) return
-      hud.setLockHint(!locked && !hud.isChatOpen && !c.isTouchMode)
+      hud.setLockHint(!locked && !hud.isChatOpen && !hud.isPauseOpen && !c.isTouchMode)
     },
     onTargetChange: (hit: RayHit | null) => {
       renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
@@ -404,7 +412,7 @@ function setupControls(): Controls {
       }
       renderer.setCrack(hit.x, hit.y, hit.z, progress)
     },
-    canLock: () => worldReady && !hud.isChatOpen,
+    canLock: () => worldReady && !hud.isChatOpen && !hud.isPauseOpen,
   })
   controls = c
   return c
@@ -425,6 +433,39 @@ function teardownSession(): void {
   renderer.setHeldBlock(null)
   lastHeldId = null
   hud.setLockHint(false)
+}
+
+/** 打开暂停菜单：冻结本地输入与物理、释放指针锁定（多人服务器世界照常运行） */
+function openPauseMenu(): void {
+  if (!worldReady || hud.isPauseOpen) return
+  controls?.setPaused(true)
+  touch?.reset()
+  const label = mode === 'offline' ? '离线演示世界' : mode === 'paper' ? 'Paper 插件中继' : '真实服务器'
+  hud.showPauseMenu(label)
+}
+
+/** 关闭暂停菜单：恢复输入；PC 尝试重新锁定指针，被浏览器拒绝时提示点击画面 */
+function resumeFromPause(): void {
+  if (!hud.isPauseOpen) return
+  hud.hidePauseMenu()
+  controls?.setPaused(false)
+  if (controls?.isTouchMode) return
+  controls?.lock()
+  window.setTimeout(() => {
+    if (!worldReady || hud.isPauseOpen || hud.isChatOpen || controls?.isTouchMode) return
+    hud.setLockHint(!document.pointerLockElement)
+  }, 300)
+}
+
+/** 暂停菜单「断开连接」：结束会话并回到开始页（可改参数重新加入或点「重新连接」） */
+function disconnectToMenu(): void {
+  hud.hidePauseMenu()
+  controls?.setPaused(false)
+  teardownSession()
+  hud.showOverlay()
+  hud.setConnection('未连接', 'closed')
+  hud.setJoinStatus('已断开连接，可重新加入或点击「重新连接」')
+  hud.showRetry(true)
 }
 
 function handleStatus(status: ConnectionStatus, detail?: string): void {
@@ -505,6 +546,13 @@ hud.setCallbacks({
     // 触屏/鼠标点按快捷栏：与键盘数字键、滚轮走同一路径
     controls?.selectHotbar(index)
   },
+  onResume: () => resumeFromPause(),
+  onDisconnect: () => disconnectToMenu(),
+  onToggleSound: () => {
+    const muted = audio.toggleMute()
+    hud.toast(muted ? '已静音（M 恢复）' : '已开启音效', 1200)
+    return muted
+  },
 })
 
 // 开始页自动填充记忆的网关地址（?gateway= 查询参数优先）
@@ -526,7 +574,8 @@ if (isTouchDevice()) {
   touch = new TouchControls({
     container: document.body,
     controls: ctrl,
-    isActive: () => worldReady && !hud.isChatOpen,
+    isActive: () => worldReady && !hud.isChatOpen && !hud.isPauseOpen,
+    onPause: () => openPauseMenu(),
     onOpenChat: () => {
       if (!worldReady) return
       touch?.reset()

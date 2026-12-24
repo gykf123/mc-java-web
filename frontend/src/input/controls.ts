@@ -75,6 +75,8 @@ export class Controls {
   private sneaking = false
   /** 触屏模式：不依赖指针锁定，输入来自虚拟摇杆/滑动/按钮 */
   private touchMode = false
+  /** 暂停菜单打开：屏蔽键盘/鼠标/触屏输入并冻结本地物理 */
+  private paused = false
   private touchFwd = 0
   private touchStrafe = 0
   private lastBreakAt = 0
@@ -121,6 +123,7 @@ export class Controls {
     this.on(canvas, 'mousedown', ((ev: MouseEvent) => {
       // 触屏模式下鼠标事件不参与（交互由 TouchControls 驱动）
       if (this.touchMode) return
+      if (this.paused) return
       // 未锁定指针时，第一次左键点击视为「进入游戏」，与原版一致
       if (!this.locked) {
         if (ev.button === 0 && (this.opts.canLock?.() ?? true)) {
@@ -149,6 +152,8 @@ export class Controls {
     }) as EventListener, { passive: false })
 
     this.on(window, 'keydown', ((ev: KeyboardEvent) => {
+      // 暂停菜单打开时屏蔽所有游戏按键（Esc 由 main.ts 处理菜单开关）
+      if (this.paused) return
       // 聊天输入框打开时不接管按键（由 HUD 处理）
       const typing = document.activeElement instanceof HTMLInputElement
       if (typing) return
@@ -195,11 +200,32 @@ export class Controls {
   }
 
   lock(): void {
+    if (this.paused) return
     const { canvas } = this.opts
     const req = canvas.requestPointerLock as (() => void | Promise<void>) | undefined
     if (!req) return
     const r = req.call(canvas)
     if (r && typeof (r as Promise<void>).catch === 'function') (r as Promise<void>).catch(() => {})
+  }
+
+  /** 暂停/恢复：暂停时清空输入、结束挖掘并释放指针锁定（物理在 update 中冻结） */
+  setPaused(on: boolean): void {
+    if (this.paused === on) return
+    this.paused = on
+    if (on) {
+      this.keys.clear()
+      this.touchFwd = 0
+      this.touchStrafe = 0
+      this.sprinting = false
+      this.opts.onSprintChange?.(false)
+      this.endBreak()
+      this.unlock()
+    }
+    this.opts.onLockChange(this.isLocked)
+  }
+
+  get isPaused(): boolean {
+    return this.paused
   }
 
   unlock(): void {
@@ -272,7 +298,7 @@ export class Controls {
 
   /** 推进一帧：输入 → 速度 → 逐轴碰撞 → 位置；返回是否移动 */
   update(dt: number): void {
-    if (this.disposed) return
+    if (this.disposed || this.paused) return
     const p = this.pose
     // 键盘（-1/0/1）与虚拟摇杆（模拟量）叠加，总幅度限制在 1 以内
     let fwd = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) + this.touchFwd

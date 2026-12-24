@@ -61,9 +61,11 @@ export interface TouchOptions {
   /** 挂载容器（通常是 #hud 或 body） */
   container: HTMLElement
   controls: Controls
-  /** 当前是否可操作（已进入世界且聊天框未打开） */
+  /** 当前是否可操作（已进入世界且聊天框/暂停菜单未打开） */
   isActive: () => boolean
   onOpenChat: () => void
+  /** 右上角暂停按钮（打开暂停菜单） */
+  onPause: () => void
 }
 
 export class TouchControls {
@@ -74,6 +76,7 @@ export class TouchControls {
   private readonly jumpBtn: HTMLButtonElement
   private readonly sneakBtn: HTMLButtonElement
   private readonly chatBtn: HTMLButtonElement
+  private readonly pauseBtn: HTMLButtonElement
 
   private stickPointer: number | null = null
   private stickCenter = { x: 0, y: 0 }
@@ -102,8 +105,9 @@ export class TouchControls {
     this.jumpBtn = this.makeButton('touch-btn touch-jump', '跳')
     this.sneakBtn = this.makeButton('touch-btn touch-sneak', '潜')
     this.chatBtn = this.makeButton('touch-btn touch-chat', '聊')
+    this.pauseBtn = this.makeButton('touch-btn touch-pause', '暂停')
 
-    this.root.append(this.look, this.stick, this.jumpBtn, this.sneakBtn, this.chatBtn)
+    this.root.append(this.look, this.stick, this.jumpBtn, this.sneakBtn, this.chatBtn, this.pauseBtn)
     this.opts.container.append(this.root)
     this.bind()
   }
@@ -216,6 +220,13 @@ export class TouchControls {
       ev.preventDefault()
       if (!this.opts.isActive()) return
       this.opts.onOpenChat()
+    })
+
+    // ---- 暂停菜单（右上角） ----
+    this.pauseBtn.addEventListener('pointerdown', (ev: PointerEvent) => {
+      ev.preventDefault()
+      if (!this.opts.isActive()) return
+      this.opts.onPause()
     })
   }
 

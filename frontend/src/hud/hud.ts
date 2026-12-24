@@ -15,6 +15,12 @@ export interface HudCallbacks {
   /** 触屏破坏/放置按钮回调（复用 controls.breakBlock()/placeBlock()） */
   onBreakBlock?: () => void
   onPlaceBlock?: () => void
+  /** 暂停菜单：回到游戏 */
+  onResume: () => void
+  /** 暂停菜单：断开当前会话并回到开始页 */
+  onDisconnect: () => void
+  /** 暂停菜单：切换音效开关，返回切换后是否静音 */
+  onToggleSound: () => boolean
 }
 
 const EL = (tag: string, cls?: string, text?: string): HTMLElement => {
@@ -65,6 +71,11 @@ export class Hud {
   private readonly held = EL('div', 'held')
   private readonly toastBox = EL('div', 'toast')
   private readonly lockHint = EL('div', 'lock-hint', '点击画面锁定鼠标 · F3 调试 · T 聊天')
+  /** 暂停菜单（Esc）：半透明遮罩 + 原版风格面板 */
+  private readonly pauseMenu = EL('div', 'pause-menu')
+  private readonly pauseInfo = EL('div', 'pause-info')
+  private readonly pauseResume = EL('button', 'mc-button primary', '回到游戏') as HTMLButtonElement
+  private readonly pauseSound = EL('button', 'mc-button', '音效：开') as HTMLButtonElement
   private readonly joinProgress = EL('div', 'join-progress')
   private debugVisible = false
   private chatOpen = false
@@ -102,6 +113,29 @@ export class Hud {
     this.chatBox.hidden = true
     this.lockHint.hidden = true
     this.hotbarTag.hidden = true
+
+    // ----- 暂停菜单（Esc） -----
+    this.pauseMenu.hidden = true
+    const pausePanel = EL('div', 'pause-panel')
+    this.pauseResume.type = 'button'
+    this.pauseSound.type = 'button'
+    const pauseDisconnect = EL('button', 'mc-button', '断开连接') as HTMLButtonElement
+    pauseDisconnect.type = 'button'
+    this.pauseInfo.hidden = true
+    pausePanel.append(
+      EL('div', 'pause-title', '游戏菜单'),
+      this.pauseInfo,
+      this.pauseResume,
+      this.pauseSound,
+      pauseDisconnect,
+      EL('div', 'pause-hint', 'Esc / 回到游戏 继续 · 多人游戏世界不会暂停'),
+    )
+    this.pauseMenu.append(pausePanel)
+    // 挂到 body 而非 #hud：层级需高于触屏层（z-index 15），否则触屏下菜单按钮被触屏控件挡住
+    document.body.append(this.pauseMenu)
+    this.pauseResume.addEventListener('click', () => this.cb?.onResume())
+    this.pauseSound.addEventListener('click', () => this.setSoundLabel(this.cb?.onToggleSound() ?? false))
+    pauseDisconnect.addEventListener('click', () => this.cb?.onDisconnect())
 
     this.chatInput.type = 'text'
     this.chatInput.maxLength = 256
@@ -257,6 +291,7 @@ export class Hud {
   }
 
   showOverlay(): void {
+    this.pauseMenu.hidden = true
     this.overlay.hidden = false
     this.root.hidden = true
     if (document.pointerLockElement) document.exitPointerLock()
@@ -289,7 +324,34 @@ export class Hud {
   }
 
   setLockHint(visible: boolean): void {
+    if (this.isPauseOpen) {
+      this.lockHint.hidden = true
+      return
+    }
     this.lockHint.hidden = !visible
+  }
+
+  /** 打开暂停菜单（Esc 或触屏暂停按钮）；info 显示在标题下方（服务器/模式） */
+  showPauseMenu(info = ''): void {
+    this.pauseInfo.textContent = info
+    this.pauseInfo.hidden = !info
+    this.pauseMenu.hidden = false
+    this.lockHint.hidden = true
+    // 焦点放到「回到游戏」，回车/空格可直接继续；同时避免焦点留在被遮住的控件上
+    this.pauseResume.focus()
+  }
+
+  hidePauseMenu(): void {
+    this.pauseMenu.hidden = true
+    if (document.activeElement === this.pauseResume) this.pauseResume.blur()
+  }
+
+  get isPauseOpen(): boolean {
+    return !this.pauseMenu.hidden
+  }
+
+  setSoundLabel(muted: boolean): void {
+    this.pauseSound.textContent = muted ? '音效：关' : '音效：开'
   }
 
   openChat(): void {
