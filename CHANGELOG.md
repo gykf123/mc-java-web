@@ -18,6 +18,9 @@
 
 ### 新增
 
+- **平滑光照 / 洞穴变暗**：`frontend/src/render/lighting.ts` 新增天光传播（垂直直射 + 6 邻 BFS 水平扩散，
+  水/树叶/玻璃每格衰减 1）与顶点 4 格平滑；`mesher.ts` 将天光亮度与 AO 相乘写入顶点色，
+  封闭洞穴自然变暗、洞口有光线渐变；`tests/lighting.test.ts` 7 项。
 - **经验条 / 等级**：网关解析 1.21.4 `experience` 包（`experienceBar` / `level` / `totalExperience`）下发 `experience` 消息；
   HUD 在快捷栏上方渲染原版位置经验条与等级数字，数据只来自服务器，离线模式恒为 0 级空条。
 - **昼夜循环 + 日月**：网关解析 1.21.4 `update_time` 下发 `time` 消息，前端按服务器真实时间驱动

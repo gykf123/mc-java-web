@@ -2,6 +2,7 @@
 // 相邻面剔除 + 单区块合并为一个 geometry（不透明层 + 水层分开）。
 import { CHUNK_SIZE, WORLD_HEIGHT, AIR, WATER, blockDef, shouldCull, type BlockDef, type TileName } from '../world/blocks'
 import { tileUV } from '../textures/uv'
+import { computeSkyLight, computeVertexLight, skyAt, skyLightBrightness } from './lighting'
 
 export interface MeshBuffers {
   positions: Float32Array
@@ -127,6 +128,7 @@ function pushFace(
   bz: number,
   def: BlockDef,
   ao: number[],
+  light: number[],
 ): void {
   const base = out.positions.length / 3
   const [u0, v0, u1, v1] = tileUV(tileNameOf(def, face.tile))
@@ -136,7 +138,8 @@ function pushFace(
     out.normals.push(face.normal[0], face.normal[1], face.normal[2])
     const uv = face.uvs[i]
     out.uvs.push(u0 + (u1 - u0) * uv[0], v0 + (v1 - v0) * uv[1])
-    const shade = face.shade * ao[i]
+    // 顶点亮度 = 面方向明暗 × AO 遮蔽 × 平滑天光
+    const shade = face.shade * ao[i] * light[i]
     out.colors.push(shade, shade, shade)
   }
   // AO 各向异性修正：对角线连接较亮的两个顶点，避免暗角被拉成一条长边
@@ -205,11 +208,13 @@ function pushWaterFace(
   by: number,
   bz: number,
   def: BlockDef,
+  brightness: number,
 ): void {
   if (face.dir[1] === -1) return
   const base = out.positions.length / 3
   const [u0, v0, u1, v1] = tileUV(tileNameOf(def, face.tile))
   const topOffset = face.dir[1] === 1 ? -WATER_SHRINK : 0
+  const shade = face.shade * brightness
   for (let i = 0; i < 4; i++) {
     const c = face.corners[i]
     const y = by + c[1] + (c[1] === 1 ? topOffset : 0)
@@ -217,7 +222,7 @@ function pushWaterFace(
     out.normals.push(face.normal[0], face.normal[1], face.normal[2])
     const uv = face.uvs[i]
     out.uvs.push(u0 + (u1 - u0) * uv[0], v0 + (v1 - v0) * uv[1])
-    out.colors.push(face.shade, face.shade, face.shade)
+    out.colors.push(shade, shade, shade)
   }
   out.indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
   out.faces++
@@ -232,6 +237,8 @@ export function meshChunk(cx: number, cz: number, getBlock: GetBlock): MeshData 
   const water = new Buffers()
   const baseX = cx * CHUNK_SIZE
   const baseZ = cz * CHUNK_SIZE
+  // 天光传播（区块 + 四周 margin，含垂直直射与 6 邻 BFS 扩散）
+  const sky = computeSkyLight(getBlock, baseX, baseZ)
 
   for (let y = 0; y < WORLD_HEIGHT; y++) {
     for (let x = 0; x < CHUNK_SIZE; x++) {
@@ -247,8 +254,16 @@ export function meshChunk(cx: number, cz: number, getBlock: GetBlock): MeshData 
           const face = FACES[f]
           const nId = getBlock(wx + face.dir[0], y + face.dir[1], wz + face.dir[2])
           if (shouldCull(id, nId)) continue
-          if (isWater) pushWaterFace(target, face, x, y, z, def)
-          else pushFace(target, face, x, y, z, def, computeAO(getBlock, wx, y, wz, face))
+          if (isWater) {
+            const l = skyAt(sky, wx + face.dir[0], y + face.dir[1], wz + face.dir[2])
+            pushWaterFace(target, face, x, y, z, def, skyLightBrightness(l))
+          } else {
+            pushFace(
+              target, face, x, y, z, def,
+              computeAO(getBlock, wx, y, wz, face),
+              computeVertexLight(sky, wx, y, wz, face),
+            )
+          }
         }
       }
     }
