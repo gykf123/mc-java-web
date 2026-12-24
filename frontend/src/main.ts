@@ -1,7 +1,7 @@
 // 前端装配层：把 Renderer（GPU）、mesher Worker（网格化）、GatewayClient（WS）、
 // Controls（输入与物理）、Hud（界面）串起来，并维护一份本地体素缓存供碰撞与射线拾取使用。
 import './style.css'
-import { Renderer, type RemoteAvatar } from './render/renderer'
+import { Renderer, loadSkinTexture, type RemoteAvatar } from './render/renderer'
 import type { WorkerIn, WorkerOut } from './render/mesher.worker'
 import { GatewayClient, type ConnectionStatus } from './net/client'
 import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
@@ -111,6 +111,7 @@ const toAvatars = (): RemoteAvatar[] =>
     z: p.z,
     yaw: p.yaw,
     entity: p.entity,
+    entityType: p.entityType,
   }))
 
 function syncAvatars(): void {
@@ -247,7 +248,11 @@ function onServerMessage(msg: ServerMessage): void {
       if (msg.player.id === selfId) break
       // entity_teleport 不带 entity 标记时，保留此前 spawn 建立的实体身份
       const prev = remotePlayers.get(msg.player.id)
-      remotePlayers.set(msg.player.id, { ...msg.player, entity: msg.player.entity ?? prev?.entity })
+      remotePlayers.set(msg.player.id, {
+        ...msg.player,
+        entity: msg.player.entity ?? prev?.entity,
+        entityType: msg.player.entityType ?? prev?.entityType,
+      })
       syncAvatars()
       break
     }
@@ -667,6 +672,11 @@ void loadAtlasTexture().then((tex) => {
   if (!tex) return
   renderer.setAtlas(tex)
   hud.setAtlasUrl(PACK_ATLAS_URL)
+})
+
+// 官方默认皮肤（Steve）：加载成功后套用到真人玩家模型；失败则保持纯色回退
+void loadSkinTexture().then((tex) => {
+  if (tex) renderer.setSkinTexture(tex)
 })
 
 // 挖掘裂纹贴图（10 级进度）；加载失败则裂纹层不显示，不影响挖掘手感与破坏。

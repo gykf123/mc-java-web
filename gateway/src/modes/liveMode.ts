@@ -25,6 +25,7 @@ const mcProtocol = require('minecraft-protocol') as typeof import('minecraft-pro
 const prismarineChunk = require('prismarine-chunk') as (v: string) => new (o: { minY: number; worldHeight: number }) => ChunkLike
 const prismarineNbt = require('prismarine-nbt') as { simplify: (n: unknown) => unknown }
 const prismarineChat = require('prismarine-chat') as (v: string) => new (m: unknown) => { toString(): string }
+const mcData = require('minecraft-data') as (v: string) => { entities?: Record<number, { name: string; displayName?: string }> }
 
 export const LIVE_NOTICE = '已连接真实 Minecraft 服务器（离线登录 offline 模式）'
 
@@ -82,12 +83,15 @@ export class LiveMode {
   private readonly Chunk: new (o: { minY: number; worldHeight: number }) => ChunkLike
   private readonly ChatMessage: new (m: unknown) => { toString(): string }
   private readonly items: ItemCodec
+  private readonly entityNames: Map<number, string>
 
   constructor(opts: LiveModeOptions) {
     this.opts = opts
     this.Chunk = prismarineChunk(opts.version)
     this.ChatMessage = prismarineChat(opts.version)
     this.items = createItemCodec(opts.version)
+    const ents = mcData(opts.version).entities ?? {}
+    this.entityNames = new Map(Object.entries(ents).map(([id, e]) => [Number(id), e.name]))
   }
 
   get size(): number {
@@ -225,11 +229,29 @@ export class LiveMode {
       if (players.length) s.sink.send({ type: 'players', players })
     })
 
-    client.on('named_entity_spawn', (p: { entityId: number; playerUUID: string; x: number; y: number; z: number; yaw: number; pitch: number }) => {
-      const isEntity = !p.playerUUID
+    // 1.20.4+ / 1.21.4：非玩家生物走 spawn_entity（type 为实体类型 varint），
+    // 玩家走 player_info；1.20.3 之前才有 named_entity_spawn。两者都兼容。
+    client.on('spawn_entity', (p: { entityId: number; type: number; x: number; y: number; z: number; yaw?: number; pitch?: number }) => {
+      const entityType = this.entityNames.get(p.type) ?? `entity_${p.type}`
       s.sink.send({
         type: 'player_move',
-        player: { id: p.playerUUID || String(p.entityId), name: p.playerUUID?.slice(0, 8) ?? 'player', x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, entity: isEntity },
+        player: {
+          id: String(p.entityId), name: entityType, x: p.x, y: p.y, z: p.z,
+          yaw: ((p.yaw ?? 0) * 360) / 256, pitch: ((p.pitch ?? 0) * 360) / 256,
+          entity: true, entityType,
+        },
+      })
+    })
+
+    client.on('named_entity_spawn', (p: { entityId: number; playerUUID?: string; type?: number; x: number; y: number; z: number; yaw: number; pitch: number }) => {
+      const isEntity = !p.playerUUID
+      const entityType = p.type !== undefined ? (this.entityNames.get(p.type) ?? `entity_${p.type}`) : undefined
+      s.sink.send({
+        type: 'player_move',
+        player: {
+          id: p.playerUUID || String(p.entityId), name: p.playerUUID?.slice(0, 8) ?? entityType ?? 'player',
+          x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, entity: isEntity, entityType,
+        },
       })
     })
 
@@ -240,11 +262,20 @@ export class LiveMode {
       })
     })
 
+    // 1.21.4 的 rel_entity_move / entity_move_look 位移单位是 1/4096 格（i16），须换算成格
+    const REL_UNIT = 1 / 4096
     client.on('rel_entity_move', (p: { entityId: number; dX: number; dY: number; dZ: number }) => {
       s.sink.send({
         type: 'entity_delta',
         id: String(p.entityId),
-        dx: p.dX, dy: p.dY, dz: p.dZ,
+        dx: p.dX * REL_UNIT, dy: p.dY * REL_UNIT, dz: p.dZ * REL_UNIT,
+      })
+    })
+    client.on('entity_move_look', (p: { entityId: number; dX: number; dY: number; dZ: number; yaw?: number }) => {
+      s.sink.send({
+        type: 'entity_delta',
+        id: String(p.entityId),
+        dx: p.dX * REL_UNIT, dy: p.dY * REL_UNIT, dz: p.dZ * REL_UNIT,
       })
     })
 

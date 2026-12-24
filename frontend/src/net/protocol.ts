@@ -10,6 +10,8 @@ export interface PlayerState {
   pitch: number
   /** 是否为非玩家实体（怪物/动物等），用于前端区分渲染，不伪造为真人玩家 */
   entity?: boolean
+  /** 原版实体类型名（如 pig / cow / zombie），用于选择对应的生物模型 */
+  entityType?: string
 }
 
 export interface RemotePlayer extends PlayerState {

@@ -51,3 +51,11 @@ sounds/*.ogg — 27 个原版音效（脚步 / 破坏放置 / 水花 / 受伤 / 
 版权所有：Mojang Studios / Microsoft
 说明：由 tools/build-sounds.py 按 sounds.json 事件映射可复现生成；
       每种方块材质取 2 个变体，play 与 break 复用同一 dig 音。
+
+============================================================
+steve.png — 官方默认玩家皮肤（64x64，标准第一层布局）
+来源：同上，Minecraft Java Edition 1.21.4 官方客户端
+      assets/minecraft/textures/entity/player/wide/steve.png
+版权所有：Mojang Studios / Microsoft
+说明：真人玩家模型优先套用该皮肤（render/skin.ts 按标准 UV 分面映射），
+      加载失败时回退纯色盒子人；服务器下发的自定义皮肤尚未接入。

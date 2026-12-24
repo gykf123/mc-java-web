@@ -18,6 +18,22 @@
 
 ### 新增
 
+- **昼夜循环 + 日月**：网关解析 1.21.4 `update_time` 下发 `time` 消息，前端按服务器真实时间驱动
+  天空/雾色/方块亮度与日月位置；`frontend/src/render/daylight.ts`（`skyPalette` / `celestialDirection`
+  / `wrapDayTime`），离线模式本地推进并标注。
+- **原版风格 2D 云层**：周期噪声像素云纹理（`render/clouds.ts`），随世界时间漂移、随昼夜变暗。
+- **粒子效果**：破坏方块碎屑（按方块取色）/ 落地尘土 / 入水水花，`InstancedMesh` 固定容量对象池
+  （`render/particles.ts`）。
+- **官方原版音效**：脚步（按方块材质分 6 类）/ 破坏 / 放置 / 玻璃碎 / 水花 / 受伤 / 点击，
+  取自 Minecraft 1.21.4 官方音效资源（`frontend/public/sounds/*.ogg`，`tools/build-sounds.py` 可复现），
+  Web Audio 播放、随机变体、M 键静音（`render/audio.ts`）。
+- **生物模型 / 官方皮肤 / 摆臂动画**：
+  - 网关解析 1.21.4 `spawn_entity`（实体类型 varint → 类型名，如 `pig`/`zombie`）并修正
+    `rel_entity_move` / `entity_move_look` 的 1/4096 单位位移换算；`entityType` 随 `player_move` 下发。
+  - 前端 `render/mobs.ts` 按实体类型归类体型（人形 / 四足 / 鸡 / 蜘蛛 / 苦力怕 / 通用盒子）+ 中文名牌，
+    未知实体不冒充具体生物；`render/skin.ts` 实现官方默认 Steve 皮肤 64×64 标准 UV 分面映射
+    （`frontend/public/textures/steve.png`），真人玩家优先用皮肤、失败回退纯色。
+  - 摆臂/迈腿动画：按水平位移累积相位（`limbSwing`/`limbAngle`），四肢枢轴左右反相摆动。
 - **挖掘进度 + 方块破坏裂纹（按硬度计时）**：
   - `frontend/src/world/blocks.ts`：新增 `HARDNESS` 硬度表与 `blockHardness(id)`（基岩 `Infinity` 不可破坏、
     石头 1.5s、黑曜石 50s、泥土/沙砾 0.75s、原木/木板/圆石 2.0s 等）、

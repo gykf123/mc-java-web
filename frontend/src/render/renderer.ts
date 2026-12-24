@@ -10,6 +10,23 @@ import { CHUNK_SIZE, WATER, crackStage, blockDef } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
 import type { MeshBuffers } from './mesher'
 import { HandAnimator, buildBlockGeometry, swingCurve } from './hand'
+import { mobSpec, limbSwing, limbAngle, type MobSpec } from './mobs'
+import { BOX_FACE_ORDER, STEVE_UV, faceToUv, type SkinPart } from './skin'
+
+/** 官方默认皮肤（Steve）贴图地址；Vite 会把 public/ 原样复制到 dist/ */
+export const SKIN_TEXTURE_URL = './textures/steve.png'
+
+/** 加载官方默认皮肤，失败返回 null（玩家回退纯色盒子人，不影响可玩性） */
+export function loadSkinTexture(url: string = SKIN_TEXTURE_URL): Promise<THREE.Texture | null> {
+  return new Promise((resolve) => {
+    new THREE.TextureLoader().load(
+      url,
+      (tex) => resolve(tex),
+      undefined,
+      () => resolve(null),
+    )
+  })
+}
 
 export interface RenderStats {
   fps: number
@@ -32,6 +49,8 @@ export interface RemoteAvatar {
   yaw: number
   /** 非玩家实体（怪物/动物等），用不同颜色盒子区分 */
   entity?: boolean
+  /** 原版实体类型名（如 pig / cow / zombie），用于选择生物模型 */
+  entityType?: string
 }
 
 interface AvatarEntry {
@@ -42,7 +61,16 @@ interface AvatarEntry {
   ty: number
   tz: number
   tyaw: number
+  /** 可摆动的四肢枢轴（pivot 在关节处，绕 x 轴前后摆） */
+  limbs: THREE.Object3D[]
+  /** 迈步相位（按水平位移累积） */
+  phase: number
+  lastX: number
+  lastZ: number
 }
+
+/** Steve 皮肤按部位拆出的 6 面共享材质（仅真人玩家使用） */
+type SkinMaterials = Record<SkinPart, THREE.MeshBasicMaterial[]>
 
 const SKY_HORIZON = new THREE.Color(0xbfd8f2)
 const UNDERWATER = new THREE.Color(0x1b4a78)
@@ -78,9 +106,13 @@ export class Renderer {
   private readonly crackMat: THREE.MeshBasicMaterial
   private crackStage = -1
   private readonly avatars = new Map<string, AvatarEntry>()
+  private lastPlayers: RemoteAvatar[] = []
   private readonly avatarMats: THREE.MeshBasicMaterial[]
-  /** 非玩家实体（怪物/动物）共享材质：草绿身 / 深绿腿 / 棕头，与真人玩家区分 */
-  private readonly entityMats: THREE.MeshBasicMaterial[]
+  /** 生物材质按颜色缓存（同色生物共享一个材质） */
+  private readonly mobMatCache = new Map<number, THREE.MeshBasicMaterial>()
+  /** 官方 Steve 皮肤材质（加载成功后可用；未加载时玩家回退纯色） */
+  private skinMats: SkinMaterials | null = null
+  private skinTex: THREE.Texture | null = null
   private readonly clock = new THREE.Clock()
   private readonly stats: RenderStats
   private frames = 0
@@ -209,19 +241,12 @@ export class Renderer {
     this.crackMesh.frustumCulled = false
     this.scene.add(this.crackMesh)
 
-    // 玩家模型共享材质：皮肤 / 衣服 / 裤子 / 头发
+    // 玩家模型共享材质（皮肤加载失败时的回退）：皮肤 / 衣服 / 裤子 / 头发
     this.avatarMats = [
       new THREE.MeshBasicMaterial({ color: 0xc69a72 }),
       new THREE.MeshBasicMaterial({ color: 0x3f7fbf }),
       new THREE.MeshBasicMaterial({ color: 0x2f3f6f }),
       new THREE.MeshBasicMaterial({ color: 0x3a2a1e }),
-    ]
-    // 实体模型共享材质：皮肤(脸) / 身体 / 腿 / 头顶
-    this.entityMats = [
-      new THREE.MeshBasicMaterial({ color: 0x8d9e6b }),
-      new THREE.MeshBasicMaterial({ color: 0x4e8a4a }),
-      new THREE.MeshBasicMaterial({ color: 0x355f33 }),
-      new THREE.MeshBasicMaterial({ color: 0x5c4328 }),
     ]
 
     this.stats = {
@@ -570,28 +595,161 @@ export class Renderer {
     return this.chunkMeshes.size
   }
 
-  // ---------- 远程玩家 ----------
+  // ---------- 远程玩家与生物 ----------
 
-  /** 用简单盒子人表示其他玩家或实体（头/身/四肢 + 名牌），与官方客户端轮廓一致 */
-  private buildAvatar(name: string, isEntity = false, label = name): { group: THREE.Group; sprite: THREE.Sprite; texture: THREE.CanvasTexture } {
-    const [skin, cloth, pants, hair] = isEntity ? this.entityMats : this.avatarMats
+  private mobMat(color: number): THREE.MeshBasicMaterial {
+    let m = this.mobMatCache.get(color)
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color })
+      this.mobMatCache.set(color, m)
+    }
+    return m
+  }
+
+  /**
+   * 设置官方 Steve 皮肤（64x64 标准第一层布局）。
+   * 把每个部位 6 个面按 UV 切成独立子纹理；已存在的真人玩家会重建以套用新皮肤。
+   */
+  setSkinTexture(tex: THREE.Texture): void {
+    if (this.skinTex === tex) return
+    tex.flipY = false
+    tex.magFilter = THREE.NearestFilter
+    tex.minFilter = THREE.NearestFilter
+    tex.generateMipmaps = false
+    tex.wrapS = THREE.ClampToEdgeWrapping
+    tex.wrapT = THREE.ClampToEdgeWrapping
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    const mats = {} as SkinMaterials
+    for (const part of ['head', 'body', 'arm', 'leg'] as SkinPart[]) {
+      mats[part] = BOX_FACE_ORDER.map((face) => {
+        const uv = faceToUv(STEVE_UV[part][face])
+        const sub = tex.clone()
+        sub.offset.set(uv.offsetX, uv.offsetY)
+        sub.repeat.set(uv.repeatX, uv.repeatY)
+        sub.needsUpdate = true
+        return new THREE.MeshBasicMaterial({ map: sub })
+      })
+    }
+    this.skinMats = mats
+    this.skinTex = tex
+    const list = this.lastPlayers
+    if (list.length) {
+      this.setRemotePlayers([])
+      this.setRemotePlayers(list)
+    }
+  }
+
+  /** 按生物规格构建模型：玩家/人形/四足/鸡/蜘蛛/苦力怕/通用，附名牌与可摆动四肢 */
+  private buildAvatar(spec: MobSpec, isPlayer: boolean, label: string): { group: THREE.Group; sprite: THREE.Sprite; texture: THREE.CanvasTexture; limbs: THREE.Object3D[] } {
     const group = new THREE.Group()
-    const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number): THREE.Mesh => {
+    const model = new THREE.Group()
+    group.add(model)
+    const limbs: THREE.Object3D[] = []
+
+    const box = (w: number, h: number, d: number, mat: THREE.Material | THREE.Material[], x: number, y: number, z = 0): THREE.Mesh => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
-      m.position.set(x, y, 0)
+      m.position.set(x, y, z)
       return m
     }
-    // 腿 0~0.7，身体 0.7~1.4，头 1.4~1.8（脸朝 +Z）
-    group.add(box(0.24, 0.7, 0.24, pants, -0.13, 0.35))
-    group.add(box(0.24, 0.7, 0.24, pants, 0.13, 0.35))
-    group.add(box(0.5, 0.7, 0.26, cloth, 0, 1.05))
-    group.add(box(0.2, 0.7, 0.2, cloth, -0.35, 1.05))
-    group.add(box(0.2, 0.7, 0.2, cloth, 0.35, 1.05))
-    // 头部：+Z 面为肤色，其余为头发色
-    const headGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5)
-    const head = new THREE.Mesh(headGeo, [hair, hair, hair, hair, skin, hair])
-    head.position.set(0, 1.65, 0)
-    group.add(head)
+    // 带枢轴的四肢：pivot 在关节处，mesh 垂在下方，绕 x 轴旋转即可前后摆
+    const limb = (w: number, h: number, d: number, mat: THREE.Material | THREE.Material[], px: number, py: number, pz: number): THREE.Group => {
+      const pivot = new THREE.Group()
+      pivot.position.set(px, py, pz)
+      pivot.add(box(w, h, d, mat, 0, -h / 2, 0))
+      limbs.push(pivot)
+      model.add(pivot)
+      return pivot
+    }
+
+    let labelY = 2.15
+
+    if (isPlayer) {
+      // 真人玩家：优先官方 Steve 皮肤，未加载时回退纯色盒子人
+      const skin = this.skinMats
+      const [skinMat, cloth, pants, hair] = this.avatarMats
+      const legMat = skin ? skin.leg : pants
+      const bodyMat = skin ? skin.body : cloth
+      const armMat = skin ? skin.arm : cloth
+      const headMat: THREE.Material | THREE.Material[] = skin ? skin.head : [hair, hair, hair, hair, skinMat, hair]
+      limb(0.24, 0.7, 0.24, legMat, -0.13, 0.7, 0)
+      limb(0.24, 0.7, 0.24, legMat, 0.13, 0.7, 0)
+      model.add(box(0.5, 0.7, 0.26, bodyMat, 0, 1.05))
+      limb(0.2, 0.7, 0.2, armMat, -0.35, 1.4, 0)
+      limb(0.2, 0.7, 0.2, armMat, 0.35, 1.4, 0)
+      model.add(box(0.5, 0.5, 0.5, headMat, 0, 1.65))
+    } else if (spec.body === 'humanoid') {
+      // 人形实体（僵尸/骷髅/村民等）：按物种配色
+      const main = this.mobMat(spec.main)
+      const accent = this.mobMat(spec.accent)
+      const head = this.mobMat(spec.head)
+      limb(0.24, 0.7, 0.24, accent, -0.13, 0.7, 0)
+      limb(0.24, 0.7, 0.24, accent, 0.13, 0.7, 0)
+      model.add(box(0.5, 0.7, 0.26, main, 0, 1.05))
+      limb(0.2, 0.7, 0.2, main, -0.35, 1.4, 0)
+      limb(0.2, 0.7, 0.2, main, 0.35, 1.4, 0)
+      model.add(box(0.5, 0.5, 0.5, head, 0, 1.65))
+    } else if (spec.body === 'quadruped') {
+      // 四足动物（猪/牛/羊/狼等）：横置身体 + 头朝前 + 四条腿
+      const main = this.mobMat(spec.main)
+      const accent = this.mobMat(spec.accent)
+      const head = this.mobMat(spec.head)
+      model.add(box(0.42, 0.36, 0.72, main, 0, 0.56))
+      model.add(box(0.34, 0.34, 0.34, head, 0, 0.66, 0.5))
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) limb(0.11, 0.36, 0.11, accent, sx * 0.15, 0.36, sz * 0.24)
+      model.scale.setScalar(spec.height)
+      labelY = spec.height + 0.25
+    } else if (spec.body === 'chicken') {
+      const main = this.mobMat(spec.main)
+      const accent = this.mobMat(spec.accent)
+      const head = this.mobMat(spec.head)
+      model.add(box(0.3, 0.26, 0.4, main, 0, 0.52))
+      model.add(box(0.2, 0.2, 0.2, head, 0, 0.72, 0.18))
+      model.add(box(0.1, 0.07, 0.12, accent, 0, 0.7, 0.32))
+      limb(0.05, 0.3, 0.05, accent, -0.08, 0.3, 0)
+      limb(0.05, 0.3, 0.05, accent, 0.08, 0.3, 0)
+      model.scale.setScalar(spec.height)
+      labelY = spec.height + 0.25
+    } else if (spec.body === 'spider') {
+      const main = this.mobMat(spec.main)
+      const accent = this.mobMat(spec.accent)
+      const head = this.mobMat(spec.head)
+      model.add(box(0.5, 0.28, 0.42, main, 0, 0.4))
+      model.add(box(0.3, 0.26, 0.28, head, 0, 0.38, 0.32))
+      for (const sx of [-1, 1]) {
+        for (const z of [-0.24, -0.08, 0.08, 0.24]) {
+          const pivot = new THREE.Group()
+          pivot.position.set(sx * 0.22, 0.42, z)
+          const leg = box(0.5, 0.05, 0.05, accent, sx * 0.22, -0.08, 0)
+          leg.rotation.z = sx * 0.35
+          pivot.add(leg)
+          limbs.push(pivot)
+          model.add(pivot)
+        }
+      }
+      model.scale.setScalar(spec.height)
+      labelY = spec.height + 0.25
+    } else if (spec.body === 'creeper') {
+      const main = this.mobMat(spec.main)
+      const accent = this.mobMat(spec.accent)
+      const head = this.mobMat(spec.head)
+      model.add(box(0.36, 0.42, 0.22, main, 0, 0.5))
+      model.add(box(0.4, 0.4, 0.4, head, 0, 0.8))
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) limb(0.14, 0.22, 0.14, accent, sx * 0.12, 0.22, sz * 0.1)
+      model.scale.setScalar(spec.height)
+      labelY = spec.height + 0.25
+    } else {
+      // 未知实体：通用盒子人，用规格配色，不冒充具体生物
+      const main = this.mobMat(spec.main)
+      const accent = this.mobMat(spec.accent)
+      const head = this.mobMat(spec.head)
+      model.add(box(0.32, 0.4, 0.22, main, 0, 0.46))
+      model.add(box(0.36, 0.36, 0.36, head, 0, 0.8))
+      limb(0.12, 0.26, 0.12, accent, -0.11, 0.26, 0)
+      limb(0.12, 0.26, 0.12, accent, 0.11, 0.26, 0)
+      model.scale.setScalar(spec.height)
+      labelY = spec.height + 0.25
+    }
 
     const canvas = document.createElement('canvas')
     canvas.width = 256
@@ -612,13 +770,14 @@ export class Renderer {
     texture.minFilter = THREE.NearestFilter
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }))
     sprite.scale.set(2, 0.5, 1)
-    sprite.position.set(0, 2.15, 0)
+    sprite.position.set(0, labelY, 0)
     group.add(sprite)
-    return { group, sprite, texture }
+    return { group, sprite, texture, limbs }
   }
 
   /** 全量同步远程玩家列表：新增/更新目标位置，消失的立即释放 GPU 资源 */
   setRemotePlayers(list: RemoteAvatar[]): void {
+    this.lastPlayers = list
     const seen = new Set<string>()
     for (const p of list) {
       seen.add(p.id)
@@ -630,12 +789,16 @@ export class Renderer {
         existing.tyaw = p.yaw
         continue
       }
-      const label = p.entity ? `实体 #${p.id.slice(0, 6)}` : p.name
-      const { group, sprite, texture } = this.buildAvatar(p.name, !!p.entity, label)
+      const spec = mobSpec(p.entityType)
+      const label = p.entity ? (p.entityType ? spec.label : `实体 #${p.id.slice(0, 6)}`) : p.name
+      const { group, sprite, texture, limbs } = this.buildAvatar(spec, !p.entity, label)
       group.position.set(p.x, p.y, p.z)
       group.rotation.y = (-p.yaw * Math.PI) / 180
       this.scene.add(group)
-      this.avatars.set(p.id, { group, sprite, texture, tx: p.x, ty: p.y, tz: p.z, tyaw: p.yaw })
+      this.avatars.set(p.id, {
+        group, sprite, texture, tx: p.x, ty: p.y, tz: p.z, tyaw: p.yaw,
+        limbs, phase: 0, lastX: p.x, lastZ: p.z,
+      })
     }
     for (const [id, entry] of [...this.avatars]) {
       if (seen.has(id)) continue
@@ -653,7 +816,7 @@ export class Renderer {
     return this.avatars.size
   }
 
-  /** 位置与朝向做短距插值，避免网络包间隔造成跳帧 */
+  /** 位置与朝向做短距插值；按水平位移推进迈步相位，四肢左右反相摆动 */
   private updateAvatars(dt: number): void {
     if (this.avatars.size === 0) return
     const k = Math.min(1, dt * 14)
@@ -666,6 +829,15 @@ export class Renderer {
       let diff = target - g.rotation.y
       diff = Math.atan2(Math.sin(diff), Math.cos(diff))
       g.rotation.y += diff * k
+
+      const dist = Math.hypot(g.position.x - a.lastX, g.position.z - a.lastZ)
+      a.lastX = g.position.x
+      a.lastZ = g.position.z
+      a.phase = limbSwing(a.phase, dist)
+      const angle = limbAngle(a.phase, dist > 0.0005)
+      for (let i = 0; i < a.limbs.length; i++) {
+        a.limbs[i].rotation.x = (i % 2 === 0 ? 1 : -1) * angle
+      }
     }
   }
 
@@ -785,7 +957,18 @@ export class Renderer {
     this.clearChunks()
     this.setRemotePlayers([])
     for (const m of this.avatarMats) m.dispose()
-    for (const m of this.entityMats) m.dispose()
+    for (const m of this.mobMatCache.values()) m.dispose()
+    this.mobMatCache.clear()
+    if (this.skinMats) {
+      for (const part of Object.keys(this.skinMats) as SkinPart[]) {
+        for (const m of this.skinMats[part]) {
+          m.map?.dispose()
+          m.dispose()
+        }
+      }
+      this.skinMats = null
+    }
+    this.skinTex?.dispose()
     this.atlas.dispose()
     this.opaqueMat.dispose()
     this.waterMat.dispose()
