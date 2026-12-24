@@ -1,11 +1,21 @@
 /* Minecraft 风格界面：像素字体、9-slice 面板、HUD 布局。 */
+/* 像素字体：Monocraft（SIL OFL 1.1，见 assets/fonts/OFL.txt）。
+ * 仅内置拉丁/符号子集（3.7KB woff2），中文回退系统字体；Minecraft 官方字体受版权保护不随仓库分发。 */
+@font-face {
+  font-family: 'Monocraft';
+  src: url('./assets/fonts/monocraft.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --mc-text: #ffffff;
   --mc-shadow: #3f3f3f;
   --mc-green: #54a800;
   --mc-panel: #c6c6c6;
   --mc-slot: #8b8b8b;
-  --font-pixel: 'Minecraft', 'Minecraftia', 'Press Start 2P', ui-monospace, 'DejaVu Sans Mono',
+  --font-pixel: 'Monocraft', 'Minecraft', 'Minecraftia', ui-monospace, 'DejaVu Sans Mono',
     'Courier New', monospace;
   /* 9-slice：石头面板边框（SVG，24x24，四角 8px） */
   --panel-slice: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><rect width='24' height='24' fill='%23000'/><rect x='2' y='2' width='20' height='20' fill='%233c3c3c'/><rect x='3' y='3' width='18' height='18' fill='%23555'/><rect x='2' y='2' width='20' height='3' fill='%23808080' opacity='0.35'/></svg>");

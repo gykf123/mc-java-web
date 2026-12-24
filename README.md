@@ -360,6 +360,10 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 - 图集槽位顺序必须与 `frontend/src/world/blocks.ts` 的 `TILE_NAMES` 一致，`frontend/tests/atlasPack.test.ts` 会校验图集尺寸、槽位数量与透明通道。
 - 音效 `frontend/public/sounds/*.ogg`（27 个，约 212KB）同源取自官方资产索引 19，按 `sounds.json` 事件映射挑选，由 `tools/build-sounds.py` 复现生成；按 `M` 静音。
 - 来源与逐格映射见 `frontend/public/textures/CREDITS.txt`（随构建产物一起发布）。
+- 界面像素字体为 [Monocraft](https://github.com/IdreesInc/Monocraft)（SIL Open Font License 1.1），
+  仅内置拉丁/符号子集 `frontend/src/assets/fonts/monocraft.woff2`（约 3.7KB，`tools/build-font.py` 可复现，
+  许可文本 `frontend/src/assets/fonts/OFL.txt`）；中文回退系统字体。Minecraft 官方字体（Mojangles）
+  受版权保护，不随本仓库分发。
 
 ---
 

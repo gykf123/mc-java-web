@@ -18,6 +18,11 @@
 
 ### 新增
 
+- **内置像素字体**：引入 Monocraft（SIL OFL 1.1）像素字体拉丁/符号子集
+  `frontend/src/assets/fonts/monocraft.woff2`（3.7KB，`tools/build-font.py` 从官方 release
+  下载并校验 SHA-256 后子集化可复现，许可文本 `OFL.txt` 随仓库分发），`--font-pixel` 首位，
+  标题/按钮/F3/聊天等英文数字呈现 Minecraft 风格像素字形；中文回退系统字体。
+  Minecraft 官方字体（Mojangles）受版权保护，不随仓库分发。
 - **暂停菜单（Esc）**：游戏中按 Esc 打开原版风格暂停菜单（半透明遮罩 + 9-slice 面板），
   提供「回到游戏」「音效：开/关」「断开连接」；暂停时屏蔽键鼠/触屏输入并冻结本地物理
   （多人服务器世界照常运行，与原版一致），Esc 或按钮返回；触屏模式右上角新增「暂停」按钮；
