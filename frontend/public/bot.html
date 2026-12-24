@@ -117,6 +117,15 @@
   </div>
 
   <div class="card">
+    <div class="card-h">📢 给服务器发消息 <span class="sub">显示在游戏聊天里，相当于控制台 say</span></div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <input id="sayInput" maxlength="200" placeholder="说点什么…" style="flex:1;min-width:0;background:#151c26;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13px;outline:none;" />
+      <button id="sayBtn" style="padding:7px 14px;">发送</button>
+    </div>
+    <div class="sub" id="sayMsg" style="margin-top:6px;min-height:14px;"></div>
+  </div>
+
+  <div class="card">
     <div class="card-h">🤖 机器人状态 <span class="sub" id="botSub"></span></div>
     <div class="stats">
       <div class="stat"><b>坐标</b><span id="stPos">—</span></div>
@@ -565,6 +574,28 @@
 
   resize();
   if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
+  function sendSay(){
+    var inp = $('sayInput'), txt = (inp.value || '').trim();
+    if (!txt) return;
+    var msg = $('sayMsg');
+    msg.textContent = '发送中…';
+    fetch(API.replace('/botstate?name=deepseekv41flash', '/say'), {
+      method: 'POST',
+      headers: {'apikey': KEY, 'Content-Type': 'application/json'},
+      body: JSON.stringify({text: txt})
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if (d && d.success){
+        inp.value = '';
+        msg.textContent = '已排队，最多 5 秒后出现在游戏聊天里';
+        setTimeout(function(){ if (msg.textContent.indexOf('已排队') === 0) msg.textContent = ''; }, 6000);
+      } else {
+        msg.textContent = '发送失败：' + ((d && d.error) || '未知错误');
+      }
+    }).catch(function(){ msg.textContent = '发送失败：网络错误'; });
+  }
+  $('sayBtn').addEventListener('click', sendSay);
+  $('sayInput').addEventListener('keydown', function(e){ if (e.key === 'Enter') sendSay(); });
+
   poll();
 })();
 </script>
