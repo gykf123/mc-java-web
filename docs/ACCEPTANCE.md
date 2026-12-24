@@ -54,6 +54,7 @@
 | 左键破坏 / 右键放置 / 高亮线框 | ✅ | E2E；破坏/放置经网关 `block_set` 往返；左键为按住挖掘 |
 | 挖掘进度 + 裂纹（按方块硬度） | ✅ | `blockHardness()` 硬度表 + `advanceBreak()` 纯函数 + 10 级 `crack.png` 覆盖层（`Renderer.setCrack`）；`frontend/tests/breaking.test.ts` 10 项（含 PNG 10×16 与各级不透明像素递增校验）；E2E `按住挖掘显示裂纹进度层` PASS |
 | 聊天（T / Shift+/，Enter 发送，Esc 关闭） | ✅ | E2E |
+| 太阳阴影 / 投影 | ✅ | `frontend/src/render/shadow.ts`（`shadowStrength`/`shadowCenter`/`needsShadowUpdate`/`shadowVisible`，`tests/shadow.test.ts` 5 项）+ `renderer.ts` 1024² 深度 pass（正交相机沿太阳方向覆盖 ±44 格，按需重渲染）；方块/水面材质 3×3 PCF 采样；Xvfb 俯视平台对照截图：石柱与悬空木板投影清晰、无阴影对照均匀，夜晚自动关闭，0 报错 |
 | 像素字体（Monocraft，SIL OFL 1.1） | ✅ | `frontend/src/assets/fonts/monocraft.woff2`（3.7KB 拉丁/符号子集）+ `OFL.txt`；`tests/font.test.ts` 3 项（woff2 魔数/体积、许可文本、CSS 声明）；真机 `document.fonts` 状态 loaded、标题与 F3 面板英文数字为像素风（截图 `font-start.png` / `font-f3.png`）；`tools/build-font.py --zip` 可复现 |
 | 暂停菜单（Esc / 触屏「暂停」按钮） | ✅ | 半透明遮罩 + 原版 9-slice 面板：回到游戏 / 音效开关 / 断开连接；暂停时输入屏蔽 + 本地物理冻结（W 按下不动），Esc 与按钮均可关闭；断开回到开始页并可「重新连接」；Xvfb 实机脚本 12 项断言全过（含触屏模式），截图 `pause-menu.png` / `pause-touch.png` |
 | F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称；paper 模式 biome 来自插件解析的 `registry_data`（本地 Paper 1.20.4 实测 `minecraft:forest`） |

@@ -5,6 +5,10 @@ import { createAtlasTexture } from '../textures/atlas'
 import { skyPalette, celestialDirection, type RGB } from './daylight'
 import { buildCloudPixels, cloudDrift, CLOUD_TEX_SIZE } from './clouds'
 import { ParticleSystem, MAX_PARTICLES } from './particles'
+import {
+  SHADOW_SIZE, SHADOW_EXTENT, SHADOW_DISTANCE, SHADOW_BIAS,
+  shadowStrength, shadowCenter, needsShadowUpdate,
+} from './shadow'
 import type { TileName } from '../world/blocks'
 import { CHUNK_SIZE, WATER, crackStage, blockDef } from '../world/blocks'
 import { isTouchDevice } from '../input/touch'
@@ -111,6 +115,32 @@ export class Renderer {
   private crackStage = -1
   private readonly avatars = new Map<string, AvatarEntry>()
   private lastPlayers: RemoteAvatar[] = []
+  // ----- 太阳阴影（自建深度 pass：区块/实体按太阳方向投影到地形，白天生效） -----
+  private readonly shadowRT: THREE.WebGLRenderTarget
+  private readonly shadowCam: THREE.OrthographicCamera
+  private readonly shadowScene = new THREE.Scene()
+  private readonly shadowEntities = new THREE.Scene()
+  private readonly shadowMatCutout: THREE.MeshDepthMaterial
+  private readonly shadowMatSolid: THREE.MeshDepthMaterial
+  private readonly shadowMeshes = new Map<string, THREE.Mesh>()
+  private readonly shadowBias = new THREE.Matrix4().set(
+    0.5, 0, 0, 0.5,
+    0, 0.5, 0, 0.5,
+    0, 0, 0.5, 0.5,
+    0, 0, 0, 1,
+  )
+  /** 首次阴影 pass 前占位用的 1x1 深度纹理（值 1.0 = 无遮挡），避免绑定未初始化的 depthTexture */
+  private readonly shadowDummy: THREE.DataTexture
+  private readonly shadowUniforms = {
+    map: { value: null as THREE.Texture | null },
+    matrix: { value: new THREE.Matrix4() },
+    strength: { value: 0 },
+    texel: { value: 1 / SHADOW_SIZE },
+    bias: { value: SHADOW_BIAS },
+  }
+  private shadowDirty = true
+  private lastShadowSun: [number, number, number] | null = null
+  private readonly lastShadowCenter = { x: Number.NaN, y: Number.NaN, z: Number.NaN }
   private readonly avatarMats: THREE.MeshBasicMaterial[]
   /** 生物材质按颜色缓存（同色生物共享一个材质） */
   private readonly mobMatCache = new Map<number, THREE.MeshBasicMaterial>()
@@ -178,6 +208,31 @@ export class Renderer {
       depthWrite: false,
       side: THREE.DoubleSide,
     })
+
+    // 太阳阴影资源：深度渲染目标 + 正交相机 + 区块/实体深度材质；主材质注入阴影采样
+    this.shadowRT = new THREE.WebGLRenderTarget(SHADOW_SIZE, SHADOW_SIZE, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    })
+    this.shadowRT.depthTexture = new THREE.DepthTexture(SHADOW_SIZE, SHADOW_SIZE)
+    this.shadowRT.depthTexture.type = THREE.UnsignedIntType
+    this.shadowRT.depthTexture.format = THREE.DepthFormat
+    this.shadowCam = new THREE.OrthographicCamera(
+      -SHADOW_EXTENT, SHADOW_EXTENT, SHADOW_EXTENT, -SHADOW_EXTENT, 0.5, 300,
+    )
+    this.shadowMatCutout = new THREE.MeshDepthMaterial({
+      map: this.atlas,
+      alphaTest: 0.5,
+      depthPacking: THREE.BasicDepthPacking,
+    })
+    this.shadowMatSolid = new THREE.MeshDepthMaterial({ depthPacking: THREE.BasicDepthPacking })
+    this.shadowDummy = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType)
+    this.shadowDummy.needsUpdate = true
+    this.shadowUniforms.map.value = this.shadowDummy
+    this.patchShadow(this.opaqueMat)
+    this.patchShadow(this.waterMat)
 
     this.skyGeo = this.buildSkyGeometry()
     this.sky = new THREE.Mesh(
@@ -359,6 +414,122 @@ export class Renderer {
       this.renderer.setClearColor(new THREE.Color(h[0] / 255, h[1] / 255, h[2] / 255), 1)
       fog.color.setRGB(h[0] / 255, h[1] / 255, h[2] / 255)
     }
+  }
+
+
+  /**
+   * 给方块材质注入太阳阴影采样：顶点着色器传出世界坐标，片元在雾混合前
+   * 按阴影矩阵查深度图（3×3 PCF）并压暗被遮挡区域。
+   */
+  private patchShadow(mat: THREE.MeshBasicMaterial): void {
+    const u = this.shadowUniforms
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uShadowMap = u.map
+      shader.uniforms.uShadowMatrix = u.matrix
+      shader.uniforms.uShadowStrength = u.strength
+      shader.uniforms.uShadowTexel = u.texel
+      shader.uniforms.uShadowBias = u.bias
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vShadowWorld;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvShadowWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;',
+        )
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+varying vec3 vShadowWorld;
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowMatrix;
+uniform float uShadowStrength;
+uniform float uShadowTexel;
+uniform float uShadowBias;
+float mcShadow(vec3 wp) {
+  vec4 sc = uShadowMatrix * vec4(wp, 1.0);
+  vec3 p = sc.xyz / sc.w;
+  if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
+  float sum = 0.0;
+  for (int dx = -1; dx <= 1; dx++) {
+    for (int dy = -1; dy <= 1; dy++) {
+      float d = texture2D(uShadowMap, p.xy + vec2(float(dx), float(dy)) * uShadowTexel).r;
+      sum += step(p.z - uShadowBias, d);
+    }
+  }
+  return sum / 9.0;
+}`,
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `if (uShadowStrength > 0.001) {
+  float mcSh = mcShadow(vShadowWorld);
+  gl_FragColor.rgb *= mix(1.0, 0.55, (1.0 - mcSh) * uShadowStrength);
+}
+#include <fog_fragment>`,
+        )
+    }
+    mat.customProgramCacheKey = () => 'mc-sun-shadow'
+    mat.needsUpdate = true
+  }
+
+  /** 渲染太阳阴影深度图（白天按太阳方向；太阳变化/玩家移动/区块变化时才重渲染） */
+  private updateShadow(): void {
+    const p = skyPalette(this.worldTime)
+    const sun = celestialDirection(this.worldTime)
+    // 太阳贴近/低于地平线时淡出并停止投影，避免超长阴影与相机在地下的无效投影
+    const strength = shadowStrength(p.sunAlpha, sun[1])
+    this.shadowUniforms.strength.value = strength
+    if (strength <= 0.02) return
+    const cam = this.camera.position
+    const c = shadowCenter(cam.x, cam.y, cam.z)
+    const cx = c.x
+    const cy = c.y
+    const cz = c.z
+    const lc = this.lastShadowCenter
+    if (!needsShadowUpdate(this.shadowDirty, this.lastShadowSun, sun, lc, c)) return
+    this.shadowDirty = false
+    this.lastShadowSun = [sun[0], sun[1], sun[2]]
+    lc.x = cx
+    lc.y = cy
+    lc.z = cz
+
+    this.shadowCam.position.set(
+      cx + sun[0] * SHADOW_DISTANCE,
+      cy + sun[1] * SHADOW_DISTANCE,
+      cz + sun[2] * SHADOW_DISTANCE,
+    )
+    this.shadowCam.up.set(0, 1, 0)
+    this.shadowCam.lookAt(cx, cy, cz)
+    this.shadowCam.updateMatrixWorld()
+    this.shadowCam.updateProjectionMatrix()
+    this.shadowUniforms.matrix.value
+      .copy(this.shadowBias)
+      .multiply(this.shadowCam.projectionMatrix)
+      .multiply(this.shadowCam.matrixWorldInverse)
+
+    const r = this.renderer
+    const prevTarget = r.getRenderTarget()
+    r.setRenderTarget(this.shadowRT)
+    r.clear()
+    r.autoClear = false
+    this.shadowScene.overrideMaterial = this.shadowMatCutout
+    r.render(this.shadowScene, this.shadowCam)
+    if (this.avatars.size) {
+      // 实体临时移入阴影场景（共享同一 group，动画矩阵天然同步），名牌不参与投影
+      for (const a of this.avatars.values()) {
+        a.sprite.visible = false
+        this.shadowEntities.add(a.group)
+      }
+      this.shadowEntities.overrideMaterial = this.shadowMatSolid
+      r.render(this.shadowEntities, this.shadowCam)
+      for (const a of this.avatars.values()) {
+        this.scene.add(a.group)
+        a.sprite.visible = true
+      }
+    }
+    r.autoClear = true
+    r.setRenderTarget(prevTarget)
+    this.shadowUniforms.map.value = this.shadowRT.depthTexture
   }
 
   get worldTick(): number {
@@ -561,6 +732,14 @@ export class Renderer {
       m.updateMatrix()
       this.scene.add(m)
       meshes.push(m)
+      // 阴影场景：共享同一 geometry 的影子 mesh（水不投影）
+      const sm = new THREE.Mesh(og, this.shadowMatCutout)
+      sm.position.copy(m.position)
+      sm.matrixAutoUpdate = false
+      sm.updateMatrix()
+      this.shadowScene.add(sm)
+      this.shadowMeshes.set(`${cx},${cz}`, sm)
+      this.shadowDirty = true
     }
     const wg = this.geometryFrom(water)
     if (wg) {
@@ -589,6 +768,12 @@ export class Renderer {
       m.geometry.dispose()
     }
     this.chunkMeshes.delete(k)
+    const sm = this.shadowMeshes.get(k)
+    if (sm) {
+      this.shadowScene.remove(sm)
+      this.shadowMeshes.delete(k)
+      this.shadowDirty = true
+    }
   }
 
   clearChunks(): void {
@@ -954,6 +1139,7 @@ export class Renderer {
       this.update?.(dt, this.clock.elapsedTime)
       this.updateAvatars(dt)
       this.updateParticles(dt)
+      this.updateShadow()
       this.renderer.info.reset()
       this.renderer.render(this.scene, this.camera)
       // 第一人称手臂：清深度后叠加渲染，避免手臂穿进方块里
@@ -987,6 +1173,7 @@ export class Renderer {
     this.opaqueMat.map = tex
     this.waterMat.map = tex
     this.handBlockMat.map = tex
+    this.shadowMatCutout.map = tex
     this.opaqueMat.needsUpdate = true
     this.waterMat.needsUpdate = true
     this.handBlockMat.needsUpdate = true
@@ -1022,6 +1209,11 @@ export class Renderer {
     this.atlas.dispose()
     this.opaqueMat.dispose()
     this.waterMat.dispose()
+    this.shadowRT.depthTexture?.dispose()
+    this.shadowRT.dispose()
+    this.shadowDummy.dispose()
+    this.shadowMatCutout.dispose()
+    this.shadowMatSolid.dispose()
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
     this.sunMat.dispose()
