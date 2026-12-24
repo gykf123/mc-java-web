@@ -304,6 +304,11 @@ export class LiveMode {
       if (p.reason === 3) s.sink.send({ type: 'gamemode', mode: p.gameMode })
     })
 
+    client.on('experience', (p: { experienceBar: number; level: number; totalExperience: number }) => {
+      // 1.21.4 经验包：experienceBar 为 0..1 的当前等级进度，level 为等级，totalExperience 为累计经验
+      s.sink.send({ type: 'experience', bar: p.experienceBar, level: p.level, total: p.totalExperience })
+    })
+
     client.on('update_time', (p: { age?: number | bigint; time?: number | bigint; tickDayTime?: boolean }) => {
       // 1.21.4 的 update_time：tickDayTime=true 时 time 是 0..24000 的世界 tick；
       // tickDayTime=false 时 time 是 0..1 的一天比例（需乘 24000），age 始终是累计 tick。

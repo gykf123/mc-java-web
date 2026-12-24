@@ -18,6 +18,8 @@
 
 ### 新增
 
+- **经验条 / 等级**：网关解析 1.21.4 `experience` 包（`experienceBar` / `level` / `totalExperience`）下发 `experience` 消息；
+  HUD 在快捷栏上方渲染原版位置经验条与等级数字，数据只来自服务器，离线模式恒为 0 级空条。
 - **昼夜循环 + 日月**：网关解析 1.21.4 `update_time` 下发 `time` 消息，前端按服务器真实时间驱动
   天空/雾色/方块亮度与日月位置；`frontend/src/render/daylight.ts`（`skyPalette` / `celestialDirection`
   / `wrapDayTime`），离线模式本地推进并标注。

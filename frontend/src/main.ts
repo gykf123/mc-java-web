@@ -199,6 +199,7 @@ function onServerMessage(msg: ServerMessage): void {
       // 新会话：先清空快捷栏，等网关下发 inventory（live 服务器不给就是空手）
       hud.resetInventory()
       hud.setHealth(localHealth, localFood)
+      hud.setExperience(0, 0)
       hud.setConnection(
         `已连接 ${msg.version}`,
         'open',
@@ -312,6 +313,11 @@ function onServerMessage(msg: ServerMessage): void {
       // 服务器真实世界时间（仅 live/paper 会下发），据此校正本地插值基准
       worldTime = wrapDayTime(msg.dayTime)
       lastServerTimeAt = performance.now()
+      break
+    }
+    case 'experience': {
+      // 服务器真实经验条与等级（仅 live 会下发）；离线模式恒为 0 级
+      hud.setExperience(msg.bar, msg.level)
       break
     }
     case 'error': {
@@ -648,6 +654,8 @@ let lastHeldId: number | null = null
     lastServerTimeAt = 0
     renderer.setWorldTime(worldTime)
   },
+  /** 诊断/E2E 用：模拟服务器 experience 包，验证经验条与等级渲染 */
+  setExperience: (bar: number, level: number) => hud.setExperience(bar, level),
   /** 供 E2E 在无指针锁定的无头环境里复现“瞄准→破坏/放置”流程 */
   breakBlock: () => controls?.breakBlock(),
   placeBlock: () => controls?.placeBlock(),

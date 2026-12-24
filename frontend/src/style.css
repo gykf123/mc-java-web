@@ -104,6 +104,45 @@ body {
   height: 18px;
 }
 
+/* 经验条：快捷栏上方（原版位置），进度与等级只来自服务器 experience 包 */
+.xp {
+  position: relative;
+  width: 364px;
+  height: 10px;
+  margin-top: 1px;
+}
+.xp-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 8px;
+  background: #1d1d1d;
+  box-shadow: 0 0 0 1px #000, inset 0 0 0 1px #3a3a3a;
+  overflow: hidden;
+}
+.xp-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(#a8e04a 0%, #7ecb3a 50%, #5fae2e 100%);
+  transition: width 0.15s linear;
+}
+.xp-level {
+  position: absolute;
+  left: 50%;
+  top: -10px;
+  transform: translateX(-50%);
+  font-size: 13px;
+  font-weight: bold;
+  line-height: 1;
+  color: #80ff20;
+  text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000;
+  pointer-events: none;
+}
+.xp-level[hidden] {
+  display: none;
+}
+
 .hearts,
 .foods {
   display: flex;

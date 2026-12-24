@@ -72,6 +72,7 @@ export type ServerMessage =
   | { type: 'gamemode'; mode: number }
   /** 服务器真实世界时间（tick，0..24000）；离线演示模式由前端本地推进 */
   | { type: 'time'; dayTime: number }
+  | { type: 'experience'; bar: number; level: number; total: number }
   | { type: 'inventory'; source: 'live' | 'demo'; selected: number; slots: (ItemStackInfo | null)[] }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong'; t: number }

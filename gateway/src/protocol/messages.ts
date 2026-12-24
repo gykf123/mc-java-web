@@ -99,6 +99,7 @@ export type ServerMessage =
   | { type: 'gamemode'; mode: number }
   /** 服务器真实世界时间（tick，0..24000），驱动昼夜循环；离线演示模式由前端本地推进 */
   | { type: 'time'; dayTime: number }
+  | { type: 'experience'; bar: number; level: number; total: number }
   /** 快捷栏（真实背包 36-44 槽）。live: 完全来自服务器下发；demo: 演示物品，前端必须显式标注 */
   | { type: 'inventory'; source: 'live' | 'demo'; selected: number; slots: InventorySlot[] }
   | { type: 'error'; code: string; message: string }

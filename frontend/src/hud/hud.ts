@@ -55,6 +55,10 @@ export class Hud {
   private readonly crosshair = EL('div', 'crosshair')
   private readonly hearts = EL('div', 'hearts')
   private readonly foods = EL('div', 'foods')
+  /** 经验条（快捷栏上方，原版位置）+ 等级数字 */
+  private readonly xp = EL('div', 'xp')
+  private readonly xpFill = EL('div', 'xp-fill')
+  private readonly xpLevel = EL('div', 'xp-level')
   private readonly hotbar = EL('div', 'hotbar')
   /** 演示物品标注：只有 source='demo' 时显示，live 模式永不显示 */
   private readonly hotbarTag = EL('div', 'hotbar-tag', '演示物品')
@@ -86,7 +90,10 @@ export class Hud {
     const bottom = EL('div', 'hud-bottom')
     const bars = EL('div', 'bars')
     bars.append(this.hearts, this.foods)
-    bottom.append(bars, this.hotbar, this.hotbarTag)
+    const xpBar = EL('div', 'xp-bar')
+    xpBar.append(this.xpFill)
+    this.xp.append(xpBar, this.xpLevel)
+    bottom.append(bars, this.xp, this.hotbar, this.hotbarTag)
     hudRoot.append(this.crosshair, bottom, this.held, this.toastBox, this.lockHint)
     this.held.hidden = true
     this.debugBox.hidden = true
@@ -358,6 +365,16 @@ export class Hud {
       el.classList.toggle('full', i * 2 + 2 <= f)
       el.classList.toggle('half', i * 2 + 1 === f)
     })
+  }
+
+  /** 经验条进度（0..1）与等级；数据只来自服务器 experience 包，离线模式恒为 0 级 */
+  setExperience(bar: number, level: number): void {
+    const b = Math.max(0, Math.min(1, Number.isFinite(bar) ? bar : 0))
+    const lv = Math.max(0, Math.floor(Number.isFinite(level) ? level : 0))
+    this.xpFill.style.width = `${Math.round(b * 100)}%`
+    this.xpLevel.textContent = lv > 0 ? String(lv) : ''
+    this.xpLevel.hidden = lv <= 0
+    this.xp.dataset.level = String(lv)
   }
 
   setHotbar(index: number): void {
