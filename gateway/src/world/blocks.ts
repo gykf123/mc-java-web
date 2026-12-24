@@ -31,6 +31,22 @@ export const BLOCKS = {
   OBSIDIAN: 28,
   GOLD_ORE: 29,
   DIAMOND_ORE: 30,
+  LAPIS_ORE: 31,
+  REDSTONE_ORE: 32,
+  EMERALD_ORE: 33,
+  BRICKS: 34,
+  BOOKSHELF: 35,
+  CRAFTING_TABLE: 36,
+  FURNACE: 37,
+  SMOOTH_STONE: 38,
+  CRACKED_STONE_BRICKS: 39,
+  CHISELED_STONE_BRICKS: 40,
+  COARSE_DIRT: 41,
+  GLOWSTONE: 42,
+  NETHERRACK: 43,
+  BLACKSTONE: 44,
+  CALCITE: 45,
+  WHITE_WOOL: 46,
 } as const
 
 export type BlockId = number
@@ -42,6 +58,10 @@ export const BLOCK_NAMES: Record<number, string> = {
   16: 'deepslate', 17: 'tuff', 18: 'diorite', 19: 'andesite', 20: 'granite',
   21: 'copper_ore', 22: 'lava', 23: 'sandstone', 24: 'clay', 25: 'mossy_cobblestone',
   26: 'stone_bricks', 27: 'ice', 28: 'obsidian', 29: 'gold_ore', 30: 'diamond_ore',
+  31: 'lapis_ore', 32: 'redstone_ore', 33: 'emerald_ore', 34: 'bricks', 35: 'bookshelf',
+  36: 'crafting_table', 37: 'furnace', 38: 'smooth_stone', 39: 'cracked_stone_bricks',
+  40: 'chiseled_stone_bricks', 41: 'coarse_dirt', 42: 'glowstone', 43: 'netherrack',
+  44: 'blackstone', 45: 'calcite', 46: 'white_wool',
 }
 
 export const SOLID_BLOCKS = new Set<number>([
@@ -51,6 +71,10 @@ export const SOLID_BLOCKS = new Set<number>([
   BLOCKS.DEEPSLATE, BLOCKS.TUFF, BLOCKS.DIORITE, BLOCKS.ANDESITE, BLOCKS.GRANITE,
   BLOCKS.COPPER_ORE, BLOCKS.SANDSTONE, BLOCKS.CLAY, BLOCKS.MOSSY_COBBLESTONE,
   BLOCKS.STONE_BRICKS, BLOCKS.ICE, BLOCKS.OBSIDIAN, BLOCKS.GOLD_ORE, BLOCKS.DIAMOND_ORE,
+  BLOCKS.LAPIS_ORE, BLOCKS.REDSTONE_ORE, BLOCKS.EMERALD_ORE, BLOCKS.BRICKS, BLOCKS.BOOKSHELF,
+  BLOCKS.CRAFTING_TABLE, BLOCKS.FURNACE, BLOCKS.SMOOTH_STONE, BLOCKS.CRACKED_STONE_BRICKS,
+  BLOCKS.CHISELED_STONE_BRICKS, BLOCKS.COARSE_DIRT, BLOCKS.GLOWSTONE, BLOCKS.NETHERRACK,
+  BLOCKS.BLACKSTONE, BLOCKS.CALCITE, BLOCKS.WHITE_WOOL,
 ])
 
 export const CHUNK_SIZE = 16

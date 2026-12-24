@@ -1,4 +1,4 @@
-// 纹理图集：16px/格，16 列 × 2 行。
+// 纹理图集：16px/格，16 列 × 4 行。
 // 默认用程序化像素纹理（零外部依赖、离线可用）；官方原版 16x16 贴图图集
 // （public/textures/atlas.png，取自 Minecraft Java 1.21.4 官方客户端原版贴图）加载成功后
 // 由 loadAtlasTexture() 替换。采样统一 NearestFilter + 关闭 mipmap。
@@ -140,6 +140,75 @@ const PAINTERS: Record<TileName, Painter> = {
   obsidian: noiseTile(24, 20, 38, 18, 17),
   gold_ore: oreTile(238, 200, 74, 53),
   diamond_ore: oreTile(96, 226, 220, 61),
+  lapis_ore: oreTile(48, 86, 200, 67),
+  redstone_ore: oreTile(214, 44, 34, 71),
+  emerald_ore: oreTile(44, 208, 96, 73),
+  bricks: (x, y, rnd) => {
+    const row = Math.floor(y / 4)
+    const seamY = y % 4 === 0 ? -26 : 0
+    const seamX = (x + (row % 2) * 4) % 8 === 0 ? -22 : 0
+    return shade(150, 82, 68, seamY + seamX + (rnd(x, y) - 0.5) * 14)
+  },
+  bookshelf: (x, y, rnd) => {
+    const spine = Math.floor(x / 3)
+    if (y < 2 || y > 13) return shade(163, 130, 79, y % 4 === 0 ? -26 : (rnd(x, y) - 0.5) * 12)
+    const hue = hash2(spine, 0, 91)
+    if (hue > 0.66) return shade(150, 70, 58, (rnd(x, y) - 0.5) * 22)
+    if (hue > 0.33) return shade(70, 108, 150, (rnd(x, y) - 0.5) * 22)
+    return shade(88, 120, 74, (rnd(x, y) - 0.5) * 22)
+  },
+  crafting_table_top: (x, y, rnd) => {
+    const grid = x === 0 || y === 0 || x === 15 || y === 15 || x % 5 === 0 || y % 5 === 0
+    return shade(166, 122, 76, grid ? -34 : (rnd(x, y) - 0.5) * 12)
+  },
+  crafting_table_side: (x, y, rnd) => {
+    if (y < 3) return shade(150, 108, 68, (rnd(x, y) - 0.5) * 14)
+    const tool = (x === 4 && y > 4 && y < 12) || (x === 11 && y > 6 && y < 11) ? -36 : 0
+    return shade(168, 132, 84, tool + (rnd(x, y) - 0.5) * 12)
+  },
+  furnace_top: (x, y, rnd) => {
+    const border = x === 0 || y === 0 || x === 15 || y === 15
+    return shade(134, 134, 134, border ? -30 : (rnd(x, y) - 0.5) * 16)
+  },
+  furnace_side: (x, y, rnd) => {
+    const border = x === 0 || y === 0 || x === 15 || y === 15
+    if (x >= 3 && x <= 12 && y >= 8 && y <= 13) return shade(42, 42, 44, (rnd(x, y) - 0.5) * 10)
+    return shade(134, 134, 134, border ? -26 : (rnd(x, y) - 0.5) * 16)
+  },
+  smooth_stone: (x, y, rnd) => {
+    const border = x === 0 || y === 0 || x === 15 || y === 15
+    return shade(160, 160, 162, border ? -14 : (rnd(x, y) - 0.5) * 8)
+  },
+  cracked_stone_bricks: (x, y, rnd) => {
+    const row = Math.floor(y / 8)
+    const seamY = y % 8 === 0 ? -30 : 0
+    const seamX = (x + row * 8) % 16 === 0 ? -24 : 0
+    const crack = hash2(x, y, 83) > 0.86 ? -26 : 0
+    return shade(122, 122, 124, seamY + seamX + crack + (rnd(x, y) - 0.5) * 14)
+  },
+  chiseled_stone_bricks: (x, y, rnd) => {
+    const border = x === 0 || y === 0 || x === 15 || y === 15
+    const inner = x >= 4 && x <= 11 && y >= 4 && y <= 11 && (x === 4 || x === 11 || y === 4 || y === 11)
+    return shade(122, 122, 124, border ? -30 : inner ? -22 : (rnd(x, y) - 0.5) * 12)
+  },
+  coarse_dirt: (x, y, rnd) => {
+    const pebble = hash2(x, y, 87) > 0.82
+    return shade(120, 86, 60, (pebble ? -26 : 0) + (rnd(x, y) - 0.5) * 34)
+  },
+  glowstone: (x, y, rnd) => {
+    const bright = hash2(Math.floor(x / 2), Math.floor(y / 2), 89) > 0.55
+    return shade(bright ? 246 : 176, bright ? 214 : 136, bright ? 126 : 64, (rnd(x, y) - 0.5) * 24)
+  },
+  netherrack: noiseTile(112, 50, 50, 30, 93),
+  blackstone: noiseTile(46, 42, 48, 20, 95),
+  calcite: (x, y, rnd) => {
+    const streak = Math.sin(x * 0.8 + y * 0.4) * 10
+    return shade(206, 206, 200, streak + (rnd(x, y) - 0.5) * 14)
+  },
+  white_wool: (x, y, rnd) => {
+    const weave = ((x + y) % 2 === 0 ? 6 : -6) + (rnd(x, y) - 0.5) * 12
+    return shade(234, 234, 232, weave)
+  },
 }
 
 /** 生成图集像素数据（RGBA），纯函数便于单测 */

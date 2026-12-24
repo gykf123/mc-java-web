@@ -10,7 +10,7 @@
 
 | # | 项 | 状态 | 说明 / 差异 |
 |---|---|---|---|
-| 1.1 | 方块纹理（16×16 像素风） | ✅ | 原版 16×16 贴图图集 `frontend/public/textures/atlas.png`（256×32，32 槽位），逐格取自 Minecraft Java Edition 1.21.4 官方客户端原版贴图；灰度 tint 按原版 biome 默认色乘算（见 `CREDITS.txt`）；可用 `tools/build-atlas.py` 从官方 jar 重生成；`frontend/tests/atlasPack.test.ts` 5 项校验尺寸/槽位/透明通道 |
+| 1.1 | 方块纹理（16×16 像素风） | ✅ | 原版 16×16 贴图图集 `frontend/public/textures/atlas.png`（256×64，16 列 × 4 行，50 槽位），逐格取自 Minecraft Java Edition 1.21.4 官方客户端原版贴图；灰度 tint 按原版 biome 默认色乘算（见 `CREDITS.txt`）；可用 `tools/build-atlas.py` 从官方 jar 重生成；`frontend/tests/atlasPack.test.ts` 6 项校验尺寸/槽位/透明通道/新瓦片颜色语义 |
 | 1.2 | 图集 + NearestFilter + 无 mipmap | ✅ | `atlas.ts`：`magFilter/minFilter = NearestFilter`，`generateMipmaps = false`，避免远处纹理糊化 |
 | 1.3 | 相邻面剔除（内面不渲染） | ✅ | `mesher.ts`：6 邻面透明判定，49 区块仅 59 draw calls |
 | 1.4 | 按区块合并 geometry | ✅ | 每区块 1 个 `BufferGeometry`，支持 `opaque` 与 `transparent` 两批 |
@@ -26,7 +26,7 @@
 | 1.14 | 高亮线框（选中方块） | ✅ | 黑色线框，`LineSegments`，随射线命中更新 |
 | 1.15 | 方块破坏裂纹 | ✅ | 10 级裂纹覆盖层（`frontend/public/textures/crack.png`，160×16，横向 10 格，程序化生成 `tools/build-crack.py`）；`Renderer.setCrack(x, y, z, progress)` 用 `BoxGeometry(1.004)` + `polygonOffset` 贴在目标方块上，按 `crackStage(progress)` 切换 `map.offset.x`；`MeshBasicMaterial` + `depthWrite: false`、`renderOrder: 3` |
 | 1.16 | 粒子效果（破坏/落地/水花） | ✅ | `InstancedMesh` 固定容量对象池（破坏碎屑按方块取色 / 落地尘土 / 入水水花）；`frontend/src/render/particles.ts` + `tests/particles.test.ts` |
-| 1.17 | 方块种类覆盖（真实服务器调色板） | 🟡 | 网关 `NAME_TO_ID` 覆盖 31 种方块（id 0..30）；未覆盖的方块名降级为石头（实测真实 1.21.4 服 9 区块 884736 方块中仅剩 `lapis_ore` 80 个）；植物/花/火把/铁轨等非完整方块映射为空气不渲染；栅栏/门/告示牌/墙/楼梯/台阶映射为木板 |
+| 1.17 | 方块种类覆盖（真实服务器调色板） | 🟡 | 网关 `NAME_TO_ID` 覆盖 47 种方块（id 0..46），本轮新增 16 种并各配官方 1.21.4 原版贴图：青金石矿 / 红石矿 / 绿宝石矿（含深层变种）、红砖块、书架、工作台、熔炉、平滑石头、裂纹石砖、雕纹石砖、粗泥、萤石、下界岩、黑石、方解石、白色羊毛；此前真实 1.21.4 服 9 区块 884736 方块中唯一的降级项 `lapis_ore`（80 个）已不再降级；未覆盖的方块名降级为石头；其他颜色羊毛暂映射为白色羊毛；植物/花/火把/铁轨等非完整方块映射为空气不渲染；栅栏/门/告示牌/墙/楼梯/台阶映射为木板 |
 
 ## 2. HUD 与界面
 
@@ -105,7 +105,6 @@
 
 | 优先级 | 项 | 预估工作量 | 收益 |
 |---|---|---|---|
-| P2 | 方块种类覆盖（补齐常见矿石/植物/非完整方块） | 中（扩充调色板 + 非完整方块网格） | 真实服还原度 |
 | P2 | 暂停菜单（Esc 菜单而非直接释放指针） | 低 | 交互完整度 |
 | P3 | 官方像素字体（需字体文件授权） | 低 | 细节 |
 | P3 | 真 GPU 帧率与 30 分钟长稳复测 | 低（需真机环境） | 性能结论 |

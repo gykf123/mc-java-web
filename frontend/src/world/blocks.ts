@@ -1,4 +1,4 @@
-// 方块定义与图集纹理索引。ID 与网关离线世界一致（0-15）。
+// 方块定义与图集纹理索引。ID 与网关共享（0..46）。
 
 export const CHUNK_SIZE = 16
 export const WORLD_HEIGHT = 128
@@ -37,10 +37,28 @@ export const TILE_NAMES = [
   'obsidian',
   'gold_ore',
   'diamond_ore',
+  'lapis_ore',
+  'redstone_ore',
+  'emerald_ore',
+  'bricks',
+  'bookshelf',
+  'crafting_table_top',
+  'crafting_table_side',
+  'furnace_top',
+  'furnace_side',
+  'smooth_stone',
+  'cracked_stone_bricks',
+  'chiseled_stone_bricks',
+  'coarse_dirt',
+  'glowstone',
+  'netherrack',
+  'blackstone',
+  'calcite',
+  'white_wool',
 ] as const
 export type TileName = (typeof TILE_NAMES)[number]
 
-export const atlasLayout = { cols: 16, rows: 2, tilePx: 16 } as const
+export const atlasLayout = { cols: 16, rows: 4, tilePx: 16 } as const
 
 export interface BlockDef {
   id: number
@@ -91,6 +109,22 @@ const defs: BlockDef[] = [
   { id: 28, name: 'obsidian', label: '黑曜石', solid: true, opaque: true, top: 'obsidian', side: 'obsidian', bottom: 'obsidian' },
   { id: 29, name: 'gold_ore', label: '金矿石', solid: true, opaque: true, top: 'gold_ore', side: 'gold_ore', bottom: 'gold_ore' },
   { id: 30, name: 'diamond_ore', label: '钻石矿石', solid: true, opaque: true, top: 'diamond_ore', side: 'diamond_ore', bottom: 'diamond_ore' },
+  { id: 31, name: 'lapis_ore', label: '青金石矿石', solid: true, opaque: true, top: 'lapis_ore', side: 'lapis_ore', bottom: 'lapis_ore' },
+  { id: 32, name: 'redstone_ore', label: '红石矿石', solid: true, opaque: true, top: 'redstone_ore', side: 'redstone_ore', bottom: 'redstone_ore' },
+  { id: 33, name: 'emerald_ore', label: '绿宝石矿石', solid: true, opaque: true, top: 'emerald_ore', side: 'emerald_ore', bottom: 'emerald_ore' },
+  { id: 34, name: 'bricks', label: '红砖块', solid: true, opaque: true, top: 'bricks', side: 'bricks', bottom: 'bricks' },
+  { id: 35, name: 'bookshelf', label: '书架', solid: true, opaque: true, top: 'planks', side: 'bookshelf', bottom: 'planks' },
+  { id: 36, name: 'crafting_table', label: '工作台', solid: true, opaque: true, top: 'crafting_table_top', side: 'crafting_table_side', bottom: 'planks' },
+  { id: 37, name: 'furnace', label: '熔炉', solid: true, opaque: true, top: 'furnace_top', side: 'furnace_side', bottom: 'smooth_stone' },
+  { id: 38, name: 'smooth_stone', label: '平滑石头', solid: true, opaque: true, top: 'smooth_stone', side: 'smooth_stone', bottom: 'smooth_stone' },
+  { id: 39, name: 'cracked_stone_bricks', label: '裂纹石砖', solid: true, opaque: true, top: 'cracked_stone_bricks', side: 'cracked_stone_bricks', bottom: 'cracked_stone_bricks' },
+  { id: 40, name: 'chiseled_stone_bricks', label: '雕纹石砖', solid: true, opaque: true, top: 'chiseled_stone_bricks', side: 'chiseled_stone_bricks', bottom: 'chiseled_stone_bricks' },
+  { id: 41, name: 'coarse_dirt', label: '粗泥', solid: true, opaque: true, top: 'coarse_dirt', side: 'coarse_dirt', bottom: 'coarse_dirt' },
+  { id: 42, name: 'glowstone', label: '萤石', solid: true, opaque: true, top: 'glowstone', side: 'glowstone', bottom: 'glowstone' },
+  { id: 43, name: 'netherrack', label: '下界岩', solid: true, opaque: true, top: 'netherrack', side: 'netherrack', bottom: 'netherrack' },
+  { id: 44, name: 'blackstone', label: '黑石', solid: true, opaque: true, top: 'blackstone', side: 'blackstone', bottom: 'blackstone' },
+  { id: 45, name: 'calcite', label: '方解石', solid: true, opaque: true, top: 'calcite', side: 'calcite', bottom: 'calcite' },
+  { id: 46, name: 'white_wool', label: '白色羊毛', solid: true, opaque: true, top: 'white_wool', side: 'white_wool', bottom: 'white_wool' },
 ]
 
 export const BLOCKS: ReadonlyMap<number, BlockDef> = new Map(defs.map((d) => [d.id, d]))
@@ -142,6 +176,22 @@ const HARDNESS: Record<number, number> = {
   28: 50, // obsidian
   29: 3.0, // gold_ore
   30: 3.0, // diamond_ore
+  31: 3.0, // lapis_ore
+  32: 3.0, // redstone_ore
+  33: 3.0, // emerald_ore
+  34: 2.0, // bricks
+  35: 1.5, // bookshelf
+  36: 2.5, // crafting_table
+  37: 3.5, // furnace
+  38: 2.0, // smooth_stone
+  39: 1.5, // cracked_stone_bricks
+  40: 1.5, // chiseled_stone_bricks
+  41: 0.75, // coarse_dirt
+  42: 0.3, // glowstone
+  43: 0.4, // netherrack
+  44: 1.5, // blackstone
+  45: 0.75, // calcite
+  46: 0.8, // white_wool
 }
 
 /** 空手挖掘某方块所需秒数；不可破坏（基岩）返回 Infinity */

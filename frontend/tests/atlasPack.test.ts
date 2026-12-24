@@ -87,7 +87,7 @@ function tileAvg(img: Decoded, name: TileName): { r: number; g: number; b: numbe
 }
 
 describe('官方原版方块贴图 atlas.png', () => {
-  it('尺寸与图集布局一致（16 列 × 2 行 × 16px）', () => {
+  it('尺寸与图集布局一致（16 列 × 4 行 × 16px）', () => {
     expect(PNG.subarray(1, 4).toString('ascii')).toBe('PNG')
     expect(PNG.readUInt32BE(16)).toBe(ATLAS_COLS * ATLAS_TILE_PX)
     expect(PNG.readUInt32BE(20)).toBe(ATLAS_ROWS * ATLAS_TILE_PX)
@@ -148,6 +148,53 @@ describe('官方原版方块贴图 atlas.png', () => {
     // 树叶：绿占优
     expect(leaves.g).toBeGreaterThan(leaves.r)
     expect(leaves.g).toBeGreaterThan(leaves.b)
+  })
+
+  it('扩充瓦片（第 3、4 行）颜色特征与方块语义吻合', () => {
+    const img = decodePng(PNG)
+    const lapis = tileAvg(img, 'lapis_ore')
+    const redstone = tileAvg(img, 'redstone_ore')
+    const emerald = tileAvg(img, 'emerald_ore')
+    const bricks = tileAvg(img, 'bricks')
+    const bookshelf = tileAvg(img, 'bookshelf')
+    const tableTop = tileAvg(img, 'crafting_table_top')
+    const smooth = tileAvg(img, 'smooth_stone')
+    const cracked = tileAvg(img, 'cracked_stone_bricks')
+    const coarse = tileAvg(img, 'coarse_dirt')
+    const glowstone = tileAvg(img, 'glowstone')
+    const netherrack = tileAvg(img, 'netherrack')
+    const blackstone = tileAvg(img, 'blackstone')
+    const calcite = tileAvg(img, 'calcite')
+    const wool = tileAvg(img, 'white_wool')
+
+    // 青金石矿：蓝偏多；红石矿：红明显占优；绿宝石矿：绿占优
+    expect(lapis.b).toBeGreaterThan(lapis.r)
+    expect(redstone.r).toBeGreaterThan(redstone.g + 15)
+    expect(emerald.g).toBeGreaterThan(emerald.r)
+    expect(emerald.g).toBeGreaterThan(emerald.b)
+    // 红砖块：红棕；书架/工作台：木质暖棕（r > g > b）
+    expect(bricks.r).toBeGreaterThan(bricks.g + 20)
+    expect(bookshelf.r).toBeGreaterThan(bookshelf.g)
+    expect(bookshelf.g).toBeGreaterThan(bookshelf.b)
+    expect(tableTop.r).toBeGreaterThan(tableTop.g)
+    expect(tableTop.g).toBeGreaterThan(tableTop.b)
+    // 平滑石头比裂纹石砖更亮，且均为中性灰
+    expect(smooth.r + smooth.g + smooth.b).toBeGreaterThan(cracked.r + cracked.g + cracked.b + 60)
+    expect(Math.abs(smooth.r - smooth.b)).toBeLessThan(10)
+    // 粗泥：r > g > b 的土色
+    expect(coarse.r).toBeGreaterThan(coarse.g)
+    expect(coarse.g).toBeGreaterThan(coarse.b)
+    // 萤石：暖亮（红高、红 > 蓝）
+    expect(glowstone.r).toBeGreaterThan(150)
+    expect(glowstone.r).toBeGreaterThan(glowstone.b + 40)
+    // 下界岩：暗红；黑石：极暗
+    expect(netherrack.r).toBeGreaterThan(netherrack.g + 30)
+    expect(blackstone.r + blackstone.g + blackstone.b).toBeLessThan(150)
+    // 方解石、白色羊毛：高亮度
+    expect(calcite.r + calcite.g + calcite.b).toBeGreaterThan(600)
+    expect(wool.r).toBeGreaterThan(200)
+    expect(wool.g).toBeGreaterThan(200)
+    expect(wool.b).toBeGreaterThan(200)
   })
 
   it('CREDITS.txt 声明 Minecraft 官方原版来源、无第三方材质包', () => {

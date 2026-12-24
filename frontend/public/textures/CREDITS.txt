@@ -1,4 +1,4 @@
-atlas.png — 16x16 方块贴图图集（256x32，16 列 × 2 行，顺序与 frontend/src/world/blocks.ts 的 TILE_NAMES 一致）
+atlas.png — 16x16 方块贴图图集（256x64，16 列 × 4 行，共 50 槽位，顺序与 frontend/src/world/blocks.ts 的 TILE_NAMES 一致）
 
 来源：Minecraft Java Edition 1.21.4 官方客户端原版方块贴图
 版权所有：Mojang Studios / Microsoft（Minecraft 品牌与美术资产）
@@ -43,6 +43,24 @@ ice               = ice.png
 obsidian          = obsidian.png
 gold_ore          = gold_ore.png
 diamond_ore       = diamond_ore.png
+lapis_ore         = lapis_ore.png
+redstone_ore      = redstone_ore.png
+emerald_ore       = emerald_ore.png
+bricks            = bricks.png
+bookshelf         = bookshelf.png
+crafting_table_top  = crafting_table_top.png
+crafting_table_side = crafting_table_side.png
+furnace_top       = furnace_top.png
+furnace_side      = furnace_side.png
+smooth_stone      = smooth_stone.png
+cracked_stone_bricks  = cracked_stone_bricks.png
+chiseled_stone_bricks = chiseled_stone_bricks.png
+coarse_dirt       = coarse_dirt.png
+glowstone         = glowstone.png
+netherrack        = netherrack.png
+blackstone        = blackstone.png
+calcite           = calcite.png
+white_wool        = white_wool.png
 
 ============================================================
 sounds/*.ogg — 27 个原版音效（脚步 / 破坏放置 / 水花 / 受伤 / 点击）
@@ -58,4 +76,5 @@ steve.png — 官方默认玩家皮肤（64x64，标准第一层布局）
       assets/minecraft/textures/entity/player/wide/steve.png
 版权所有：Mojang Studios / Microsoft
 说明：真人玩家模型优先套用该皮肤（render/skin.ts 按标准 UV 分面映射），
-      加载失败时回退纯色盒子人；服务器下发的自定义皮肤尚未接入。
+      加载失败时回退纯色盒子人；服务器通过 player_info 下发的自定义皮肤
+      （textures.SKIN.url）优先于该默认皮肤加载，加载失败再回退 steve.png。

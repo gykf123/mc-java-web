@@ -6,7 +6,7 @@
       资源路径 assets/minecraft/textures/block/*.png
 说明：图集直接取游戏原版方块贴图（草顶 / 树叶 / 水为原版灰度 tint 贴图，
       按游戏内默认 biome 色乘算，渲染观感与原版一致）。不使用任何第三方材质包。
-      产物 frontend/public/textures/atlas.png（256x32，16 列 x 2 行，每格 16x16）。
+      产物 frontend/public/textures/atlas.png（256x64，16 列 x 4 行，每格 16x16）。
 
 用法：
     python3 tools/build-atlas.py                 # 下载官方 1.21.4 jar 到 .cache/texpack/ 并合成
@@ -38,6 +38,11 @@ ORDER = [
     "andesite", "granite", "copper_ore", "lava",
     "sandstone", "clay", "mossy_cobblestone", "stone_bricks",
     "ice", "obsidian", "gold_ore", "diamond_ore",
+    "lapis_ore", "redstone_ore", "emerald_ore", "bricks",
+    "bookshelf", "crafting_table_top", "crafting_table_side", "furnace_top",
+    "furnace_side", "smooth_stone", "cracked_stone_bricks", "chiseled_stone_bricks",
+    "coarse_dirt", "glowstone", "netherrack", "blackstone",
+    "calcite", "white_wool",
 ]
 
 # 槽位名 -> 官方客户端 jar 内的原版贴图文件名
@@ -74,6 +79,24 @@ MAP = {
     "obsidian": "obsidian.png",
     "gold_ore": "gold_ore.png",
     "diamond_ore": "diamond_ore.png",
+    "lapis_ore": "lapis_ore.png",
+    "redstone_ore": "redstone_ore.png",
+    "emerald_ore": "emerald_ore.png",
+    "bricks": "bricks.png",
+    "bookshelf": "bookshelf.png",
+    "crafting_table_top": "crafting_table_top.png",
+    "crafting_table_side": "crafting_table_side.png",
+    "furnace_top": "furnace_top.png",
+    "furnace_side": "furnace_side.png",
+    "smooth_stone": "smooth_stone.png",
+    "cracked_stone_bricks": "cracked_stone_bricks.png",
+    "chiseled_stone_bricks": "chiseled_stone_bricks.png",
+    "coarse_dirt": "coarse_dirt.png",
+    "glowstone": "glowstone.png",
+    "netherrack": "netherrack.png",
+    "blackstone": "blackstone.png",
+    "calcite": "calcite.png",
+    "white_wool": "white_wool.png",
 }
 
 # 原版灰度 tint 贴图：按游戏内 biome 默认色乘算（保留 alpha）
@@ -85,7 +108,7 @@ TINT = {
 
 TILE = 16
 COLS = 16
-ROWS = 2
+ROWS = 4
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CACHE = os.path.join(REPO_ROOT, ".cache", "texpack")
@@ -121,7 +144,7 @@ def get_jar(cache_dir):
 def build(jar_path, out_path):
     from PIL import Image
 
-    assert len(ORDER) == 32
+    assert len(ORDER) == 50
     with zipfile.ZipFile(jar_path) as z:
         atlas = Image.new("RGBA", (COLS * TILE, ROWS * TILE), (0, 0, 0, 0))
         for i, name in enumerate(ORDER):

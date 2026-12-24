@@ -9,7 +9,7 @@
 
 - **方块贴图改为 Minecraft Java 1.21.4 官方原版贴图**：替换掉此前的第三方开源贴图包
   [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0）。
-  `frontend/public/textures/atlas.png`（256×32，32 槽位）现逐格取自官方客户端
+  `frontend/public/textures/atlas.png` 现逐格取自官方客户端（图集随后扩充为 256×64 / 50 槽位，见下方「方块种类扩充」）
   `assets/minecraft/textures/block/*.png`；`grass_top` / `leaves` / `water` 为原版灰度 tint 贴图，
   按游戏内默认 biome 色乘算；`water` / `lava` 动画条取第 1 帧。
   `tools/build-atlas.py` 改为从官方客户端 jar（SHA-1 校验）生成，支持 `--jar` 离线复现；
@@ -18,6 +18,12 @@
 
 ### 新增
 
+- **方块种类扩充（47 种，id 0..46）**：调色板与图集同步扩充 16 种真实服务器常见方块——青金石矿石、
+  红石矿石、绿宝石矿石、红砖块、书架、工作台、熔炉、平滑石头、裂纹石砖、雕纹石砖、粗泥、萤石、
+  下界岩、黑石、方解石、白色羊毛。`atlas.png` 扩为 256×64（16 列 × 4 行、50 槽位），新瓦片逐格取自
+  官方 1.21.4 客户端原版贴图；网关 `NAME_TO_ID` 增加对应映射（含 `deepslate_lapis/redstone/emerald_ore`
+  改指对应矿石、`coarse_dirt` 独立、`*_wool` 暂映射白色羊毛），HUD 物品图标经 `blockId` 自动生效；
+  `tools/build-atlas.py` 与 `atlasPack.test.ts` / `protocol.test.ts` 同步更新。
 - **真实玩家皮肤**：网关从 `player_info` 的 `textures` 属性（base64 JSON）解出皮肤 URL（强制 https，
   `gateway/src/protocol/skin.ts`）；前端按 URL 加载并缓存（`Renderer.skinFor`），套用与默认 Steve 相同的
   64×64 UV 分面映射，加载失败回退默认皮肤；`players`/`player_move` 消息合并时保留已有位置与 `skinUrl`。

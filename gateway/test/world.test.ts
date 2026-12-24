@@ -78,10 +78,10 @@ describe('坐标换算', () => {
     expect(chunkKey(Math.floor(15 / CHUNK_SIZE), Math.floor(16 / CHUNK_SIZE))).toBe('0,1')
   })
 
-  it('方块调色板 ID 互不冲突且覆盖 0..30', () => {
+  it('方块调色板 ID 互不冲突且覆盖 0..46', () => {
     const ids = Object.values(BLOCKS)
     expect(new Set(ids).size).toBe(ids.length)
     expect(Math.min(...ids)).toBe(0)
-    expect(Math.max(...ids)).toBe(30)
+    expect(Math.max(...ids)).toBe(46)
   })
 })

@@ -350,11 +350,11 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 
 ## 贴图来源与许可
 
-前端方块图集 `frontend/public/textures/atlas.png`（256x32，16 列 x 2 行，每格 16x16，共 32 槽位）
+前端方块图集 `frontend/public/textures/atlas.png`（256x64，16 列 x 4 行，每格 16x16，共 50 槽位）
 直接取自 **Minecraft Java Edition 1.21.4 官方客户端** `assets/minecraft/textures/block/*.png`，
 为 Mojang Studios / Microsoft 的原版美术资产；不使用任何第三方材质包。
 
-- 32 个槽位逐一对应原版同名方块贴图（映射见 `tools/build-atlas.py` 的 `MAP` 与 `CREDITS.txt`）。
+- 50 个槽位逐一对应原版同名方块贴图（映射见 `tools/build-atlas.py` 的 `MAP` 与 `CREDITS.txt`）。
 - `grass_top` / `leaves` / `water` 在原版中是灰度 tint 贴图，合成时按游戏内默认 biome 色乘算，保持原版绿色草地 / 树叶与蓝色水面；`water` / `lava` 动画条取第 1 帧。
 - 图集可复现：`python3 tools/build-atlas.py`（需 Python 3 + Pillow；默认下载官方 1.21.4 客户端 jar 并校验 SHA-1，缓存到 `.cache/texpack/`；`--jar <路径>` 复用本地官方客户端 jar 离线生成）。
 - 图集槽位顺序必须与 `frontend/src/world/blocks.ts` 的 `TILE_NAMES` 一致，`frontend/tests/atlasPack.test.ts` 会校验图集尺寸、槽位数量与透明通道。
@@ -366,12 +366,14 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 ## 方块覆盖与降级策略
 
 网关把服务端区块调色板里的方块名映射到前端渲染 id（`gateway/src/world/liveChunk.ts` 的 `NAME_TO_ID`），
-目前覆盖 31 种方块（id 0..30）：空气、石头、泥土、草方块、沙子、水、原木、树叶、木板、玻璃、圆石、基岩、
+目前覆盖 47 种方块（id 0..46）：空气、石头、泥土、草方块、沙子、水、原木、树叶、木板、玻璃、圆石、基岩、
 砂砾、煤矿石、铁矿石、雪、深板岩、凝灰岩、闪长岩、安山岩、花岗岩、铜矿石、熔岩、砂岩、粘土、
-苔石、石砖、冰、黑曜石、金矿石、钻石矿石。
+苔石、石砖、冰、黑曜石、金矿石、钻石矿石、青金石矿石、红石矿石、绿宝石矿石、红砖块、书架、工作台、
+熔炉、平滑石头、裂纹石砖、雕纹石砖、粗泥、萤石、下界岩、黑石、方解石、白色羊毛。
 
 - **未覆盖的方块名不会报错**，而是降级为石头（id 1）渲染，并在网关日志里计数；
-  实测真实 1.21.4 服务器 9 个区块 884736 个方块中，降级项只剩 `lapis_ore`（80 个）。
+  此前实测真实 1.21.4 服务器 9 个区块 884736 个方块中唯一的降级项 `lapis_ore`（80 个）现已覆盖。
+- 其他颜色的羊毛（`*_wool`）暂映射为白色羊毛；深层矿石（`deepslate_*_ore`）映射到对应的矿石调色板项。
 - 植物 / 草 / 花 / 火把 / 铁轨 / 红石等非完整方块目前映射为空气（不渲染），
   栅栏 / 门 / 告示牌 / 墙 / 楼梯 / 台阶映射为木板，`magma_block` → 熔岩，`bubble_column` → 水。
 - 核对方法：`node gateway/scripts/verify-chunk-decode.mjs <host> <port> <version> <username>`
