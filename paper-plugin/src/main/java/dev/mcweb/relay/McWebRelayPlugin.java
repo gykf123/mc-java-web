@@ -53,6 +53,8 @@ public final class McWebRelayPlugin extends JavaPlugin {
                 rescueWebPlayer(event.getPlayer());
             }
         }, this);
+        // 进服后持续巡检：机器人可能在玩家身边盖房把人围住，或前端物理穿进方块
+        Bukkit.getScheduler().runTaskTimer(this, this::rescueStuckWebPlayers, 40L, 20L);
         try {
             server.start();
         } catch (Exception e) {
@@ -175,33 +177,42 @@ public final class McWebRelayPlugin extends JavaPlugin {
      * 仅对浏览器会话生效，真实 Java 玩家不受影响。
      */
     private void rescueWebPlayer(Player player) {
-        final RelayServer srv = server;
-        if (srv == null || !srv.isWebSession(player.getName())) return;
         // 等服务端下发初始 position、玩家实体完成落位后再检测
-        Bukkit.getScheduler().runTaskLater(this, () -> {
-            if (!player.isOnline()) return;
-            Location loc = player.getLocation();
-            if (isSafeSpot(loc)) return;
-            Location safe = findSafeNear(loc);
-            if (safe != null) {
-                player.teleport(safe);
-                getLogger().info("[McWebRelay] 网页会话玩家 " + player.getName()
-                    + " 出生点被方块占据，已自动移动到安全点 "
-                    + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ());
-            } else {
-                // 附近实在找不到落脚点，至少抬高到地表之上
-                World w = loc.getWorld();
-                if (w != null) {
-                    int top = w.getHighestBlockYAt(loc.getBlockX(), loc.getBlockZ()) + 2;
-                    if (top > loc.getBlockY()) {
-                        Location above = new Location(w, loc.getX(), top, loc.getZ(), loc.getYaw(), loc.getPitch());
-                        player.teleport(above);
-                        getLogger().warning("[McWebRelay] 网页会话玩家 " + player.getName()
-                            + " 附近无安全点，已抬至地表 " + above.getBlockY());
-                    }
+        Bukkit.getScheduler().runTaskLater(this, () -> rescueOne(player, "出生点"), 2L);
+    }
+
+    private void rescueStuckWebPlayers() {
+        final RelayServer srv = server;
+        if (srv == null) return;
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            if (srv.isWebSession(p.getName())) rescueOne(p, "位置");
+        }
+    }
+
+    private void rescueOne(Player player, String reason) {
+        final RelayServer srv = server;
+        if (srv == null || !srv.isWebSession(player.getName()) || !player.isOnline()) return;
+        Location loc = player.getLocation();
+        if (isSafeSpot(loc)) return;
+        Location safe = findSafeNear(loc);
+        if (safe != null) {
+            player.teleport(safe);
+            getLogger().info("[McWebRelay] 网页会话玩家 " + player.getName()
+                + " " + reason + "被方块占据，已自动移动到安全点 "
+                + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ());
+        } else {
+            // 附近实在找不到落脚点，至少抬高到地表之上
+            World w = loc.getWorld();
+            if (w != null) {
+                int top = w.getHighestBlockYAt(loc.getBlockX(), loc.getBlockZ()) + 2;
+                if (top > loc.getBlockY()) {
+                    Location above = new Location(w, loc.getX(), top, loc.getZ(), loc.getYaw(), loc.getPitch());
+                    player.teleport(above);
+                    getLogger().warning("[McWebRelay] 网页会话玩家 " + player.getName()
+                        + " 附近无安全点，已抬至地表 " + above.getBlockY());
                 }
             }
-        }, 2L);
+        }
     }
 
     /** 脚部与头部两格都不能是实心方块，且不能陷在方块边界里。 */
