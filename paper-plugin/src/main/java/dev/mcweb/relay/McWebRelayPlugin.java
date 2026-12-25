@@ -4,6 +4,10 @@ import dev.mcweb.relay.net.Protocol;
 import dev.mcweb.relay.net.RelayServer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -46,6 +50,7 @@ public final class McWebRelayPlugin extends JavaPlugin {
             @EventHandler(priority = EventPriority.LOWEST)
             public void onJoin(PlayerJoinEvent event) {
                 exemptWebPlayer(event.getPlayer());
+                rescueWebPlayer(event.getPlayer());
             }
         }, this);
         try {
@@ -162,6 +167,81 @@ public final class McWebRelayPlugin extends JavaPlugin {
         // GrimPlayer 在 packetevents 的 UserLoginEvent 阶段创建，通常早于 PlayerJoinEvent；
         // 延迟 1 tick 再刷新权限，确保 GrimPlayer 已就绪。
         Bukkit.getScheduler().runTaskLater(this, () -> refreshGrimPermissions(player.getUniqueId()), 1L);
+    }
+
+    /**
+     * 网页会话玩家进服时若被方块（例如 AI 机器人盖的小屋墙体）包住，
+     * 自动挪到附近最近的安全落脚点，避免「卡墙里」只看到方块内部。
+     * 仅对浏览器会话生效，真实 Java 玩家不受影响。
+     */
+    private void rescueWebPlayer(Player player) {
+        final RelayServer srv = server;
+        if (srv == null || !srv.isWebSession(player.getName())) return;
+        // 等服务端下发初始 position、玩家实体完成落位后再检测
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (!player.isOnline()) return;
+            Location loc = player.getLocation();
+            if (isSafeSpot(loc)) return;
+            Location safe = findSafeNear(loc);
+            if (safe != null) {
+                player.teleport(safe);
+                getLogger().info("[McWebRelay] 网页会话玩家 " + player.getName()
+                    + " 出生点被方块占据，已自动移动到安全点 "
+                    + safe.getBlockX() + ", " + safe.getBlockY() + ", " + safe.getBlockZ());
+            } else {
+                // 附近实在找不到落脚点，至少抬高到地表之上
+                World w = loc.getWorld();
+                if (w != null) {
+                    int top = w.getHighestBlockYAt(loc.getBlockX(), loc.getBlockZ()) + 2;
+                    if (top > loc.getBlockY()) {
+                        Location above = new Location(w, loc.getX(), top, loc.getZ(), loc.getYaw(), loc.getPitch());
+                        player.teleport(above);
+                        getLogger().warning("[McWebRelay] 网页会话玩家 " + player.getName()
+                            + " 附近无安全点，已抬至地表 " + above.getBlockY());
+                    }
+                }
+            }
+        }, 2L);
+    }
+
+    /** 脚部与头部两格都不能是实心方块，且不能陷在方块边界里。 */
+    private static boolean isSafeSpot(Location loc) {
+        World w = loc.getWorld();
+        if (w == null) return true;
+        int bx = loc.getBlockX(), by = loc.getBlockY(), bz = loc.getBlockZ();
+        return !isSolid(w, bx, by, bz) && !isSolid(w, bx, by + 1, bz);
+    }
+
+    private static boolean isSolid(World w, int x, int y, int z) {
+        if (y < w.getMinHeight() || y >= w.getMaxHeight()) return false;
+        Block b = w.getBlockAt(x, y, z);
+        Material m = b.getType();
+        return m.isSolid();
+    }
+
+    /** 由近及远找最近的「身体两格空气 + 脚下有支撑」落脚点。 */
+    private static Location findSafeNear(Location loc) {
+        World w = loc.getWorld();
+        if (w == null) return null;
+        int bx = loc.getBlockX(), by = loc.getBlockY(), bz = loc.getBlockZ();
+        Location fallback = null;
+        for (int r = 0; r <= 8; r++) {
+            for (int dy = -2; dy <= 6; dy++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    for (int dz = -r; dz <= r; dz++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                        int x = bx + dx, y = by + dy, z = bz + dz;
+                        if (isSolid(w, x, y, z) || isSolid(w, x, y + 1, z)) continue;
+                        Location cand = new Location(w, x + 0.5, y, z + 0.5, loc.getYaw(), loc.getPitch());
+                        if (isSolid(w, x, y - 1, z)) {
+                            return cand; // 有地面支撑，最优
+                        }
+                        if (fallback == null) fallback = cand;
+                    }
+                }
+            }
+        }
+        return fallback;
     }
 
     private void refreshGrimPermissions(UUID uuid) {
