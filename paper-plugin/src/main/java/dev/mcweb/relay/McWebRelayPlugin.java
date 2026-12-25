@@ -4,6 +4,13 @@ import dev.mcweb.relay.net.Protocol;
 import dev.mcweb.relay.net.RelayServer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.permissions.PermissionAttachment;
+import java.util.UUID;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -32,6 +39,15 @@ public final class McWebRelayPlugin extends JavaPlugin {
         }
 
         server = new RelayServer(this, config);
+        // 网页客户端不是原版客户端：自定义 JS 物理 + 中继合成移动包，无法通过
+        // GrimAC 的原版移动预测（与 Geyser 基岩玩家同理，GrimAC 官方直接豁免）。
+        // 只给当前浏览器会话对应的玩家授予豁免，真实 Java 玩家仍受反作弊保护。
+        Bukkit.getPluginManager().registerEvents(new Listener() {
+            @EventHandler(priority = EventPriority.LOWEST)
+            public void onJoin(PlayerJoinEvent event) {
+                exemptWebPlayer(event.getPlayer());
+            }
+        }, this);
         try {
             server.start();
         } catch (Exception e) {
@@ -125,6 +141,42 @@ public final class McWebRelayPlugin extends JavaPlugin {
             default:
                 sender.sendMessage("§c用法：/mcweb <link|status|reload>");
                 return true;
+        }
+    }
+
+    /**
+     * 仅对浏览器会话玩家豁免 GrimAC：授予 grim.exempt / grim.nosetback / grim.disabled，
+     * 并主动触发 GrimAC 的权限刷新（服务端无权限插件且 update-permission-ticks=-1）。
+     * 全程反射、软依赖，未安装 GrimAC 时静默跳过。
+     */
+    private void exemptWebPlayer(Player player) {
+        final RelayServer srv = server;
+        if (srv == null || !srv.isWebSession(player.getName())) return;
+        final String[] perms = {"grim.exempt", "grim.nosetback", "grim.disabled"};
+        for (String perm : perms) {
+            try {
+                player.addAttachment(this, perm, true);
+            } catch (Throwable ignored) {
+            }
+        }
+        // GrimPlayer 在 packetevents 的 UserLoginEvent 阶段创建，通常早于 PlayerJoinEvent；
+        // 延迟 1 tick 再刷新权限，确保 GrimPlayer 已就绪。
+        Bukkit.getScheduler().runTaskLater(this, () -> refreshGrimPermissions(player.getUniqueId()), 1L);
+    }
+
+    private void refreshGrimPermissions(UUID uuid) {
+        try {
+            Class<?> apiCls = Class.forName("ac.grim.grimac.GrimAPI");
+            Object api = apiCls.getField("INSTANCE").get(null);
+            Object pdm = apiCls.getMethod("getPlayerDataManager").invoke(api);
+            Object gp = pdm.getClass().getMethod("getPlayer", UUID.class).invoke(pdm, uuid);
+            if (gp != null) {
+                gp.getClass().getMethod("updatePermissions").invoke(gp);
+                getLogger().info("[McWebRelay] 已对网页会话玩家 " + uuid + " 豁免 GrimAC 反作弊");
+            }
+        } catch (Throwable t) {
+            // GrimAC 未安装或版本 API 变化时静默跳过，不影响中继功能
+            getLogger().fine("[McWebRelay] 跳过 GrimAC 豁免刷新: " + t.getMessage());
         }
     }
 
