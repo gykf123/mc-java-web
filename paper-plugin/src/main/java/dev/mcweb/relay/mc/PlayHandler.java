@@ -43,6 +43,7 @@ public final class PlayHandler {
             case 0x51 -> handleHeldItemSlot(c, buf);
             case 0x3e -> handlePosition(c, buf);
             case 0x24 -> handleKeepAlive(c, buf);
+            case 0x33 -> handlePing(c, buf);
             case 0x1b -> handleKick(c, buf);
             case 0x0d -> { /* chunk_batch_start：无字段 */ }
             case 0x0c -> handleChunkBatchFinished(c, buf);
@@ -309,6 +310,19 @@ public final class PlayHandler {
         PacketBuf.Writer w = new PacketBuf.Writer();
         w.int64(id);
         c.sendPlay(0x15, w); // keep_alive (toServer)
+    }
+
+    /**
+     * play 阶段 clientbound ping（1.20.4 / protocol 765，0x33，int id）→ serverbound pong（0x24）。
+     *
+     * <p>原版客户端收到 ping 必须原样回 pong；不回包时反作弊（GrimAC 等）约 60 秒后按
+     * disconnect.timeout 踢出。keep_alive 自动应答不能代替它。</p>
+     */
+    private static void handlePing(McClient c, PacketBuf buf) {
+        int id = buf.readInt();
+        PacketBuf.Writer w = new PacketBuf.Writer();
+        w.int32(id);
+        c.sendPlay(0x24, w); // pong (toServer)
     }
 
     private static void handleKick(McClient c, PacketBuf buf) {
