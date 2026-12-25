@@ -37,12 +37,12 @@
 
 | 入口 | 地址 | 状态 |
 |---|---|---|
-| 前端（GitHub Pages） | `http://mc.jint.cc.cd/`（CNAME → GitHub Pages，`https://mc.jint.cc.cd/` 亦可用；旧地址 `https://gykf123.github.io/mc-java-web/` 会 301 跳转） | ✅ 已绑定自定义域（通用 `mc.<your-domain>` 绑定步骤见「DNS 与部署步骤」） |
-| 网关（WSS） | `wss://mcgw.fesui67.de5.net/ws`（Cloudflare 命名隧道 → 本机网关 3001；`ALLOWED_ORIGIN` 已含 `mc.jint.cc.cd`） | ✅ 真实 1.21.4 服务器进服、聊天、`/register` 登录、移动、挖掘放置；`wss://api.<your-domain>` 的 VPS 反代 ⏳ 待 VPS |
+| 前端（GitHub Pages） | `https://mc.<your-domain>`（自定义域待绑定；未绑定前可临时用 Pages 默认地址 `https://<github-user>.github.io/<repo>/`） | 🟡 Pages 流水线已发布，自定义域 ⏳ 待域名 |
+| 网关（WSS） | `wss://api.example.com`（A 记录待接入） | 🟡 真实链路已用 Cloudflare 命名隧道（`wss://<tunnel-host>/ws` → 本机网关 3001）验证通过：真实 1.21.4 服务器进服、聊天、`/register` 登录、移动、挖掘放置；VPS + 自定义域部署 ⏳ 待用户提供 |
 | Paper 插件中继 | 由插件在服务器控制台打印体验链接 | ✅ 已在真实 Paper 1.20.4 验证：WS 集成 12/12、前端端到端 PASS（本地临时实例，验收后已停止） |
 | 本地离线演示 | `http://localhost:5173` | ✅ 可运行，页面显著标注「非真实服务器连接」 |
 
-> **诚实说明**：自定义域 `mc.jint.cc.cd` 已绑定 GitHub Pages；VPS（`api.<domain>` 反代）仍**待用户提供**（真实链路目前用 Cloudflare 命名隧道 + 本机网关，见上表）。
+> **诚实说明**：VPS 与自定义域名 DNS 仍**待用户提供**（真实链路已用免费 Cloudflare 命名隧道 + 本机网关验证，见上表）。
 > 离线演示模式是完整可玩的（不是占位页面），但与真实服务器无关，页面上有明确标注。
 
 ---
@@ -95,8 +95,8 @@
 - [x] **M5** 测试与文档：单测 138 项（前端 75 + 网关 63）、E2E 19 项、基准、验收清单、复刻清单
 - [x] **M6** Paper 插件形态中继（源码 + 可构建 jar + 控制台体验链接）
 - [x] **M7** Paper 插件真实服务端运行时验收：本地 Paper 1.20.4 (build 499) 加载 jar，控制台打印体验链接；WS 集成 12/12、前端直连端到端 PASS
-- [x] **M8** 真实服务器链路验收：Cloudflare 命名隧道（`wss://mcgw.fesui67.de5.net/ws`）→ 本机 Node 网关 → 真实 1.21.4 离线模式服务器，进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置全部通过；iPad Safari 真机可玩；`mc.jint.cc.cd` 已 CNAME 到 GitHub Pages
-- [ ] **M9** 自有 VPS（`api.<domain>` 反代 + 证书 + 32 并发压测）部署验收 ⏳ 待用户提供 VPS 凭据
+- [x] **M8** 真实服务器链路验收：Cloudflare 命名隧道（`wss://<tunnel-host>/ws`）→ 本机 Node 网关 → 真实 1.21.4 离线模式服务器，进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置全部通过；iPad Safari 真机可玩
+- [ ] **M9** 自有 VPS + 自定义域名（`mc.` / `api.`）部署验收 ⏳ 待用户提供（VPS 凭据、域名 DNS）
 
 ---
 
