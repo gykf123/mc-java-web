@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **真服约 60 秒掉线（disconnect.timeout）**：该服务器（含反挂机插件）会高频下发 play `ping` 包，原版客户端收到后
+  逐包回 `pong`；`minecraft-protocol` 只自动回 `keep_alive`、不处理 `ping`（`keepAlive: true` 与周期位置包都无效），
+  服务器约 60 秒后按 `disconnect.timeout` 踢出，与 AuthMe 登录无关。网关 live 模式现监听上游 `ping` 并回落相同
+  `id` 的 `pong`（`gateway/src/modes/liveMode.ts`）。实测：不回 pong 时登录后 60 秒被踢；修复后经本地与公网网关
+  连续在线 85s / 72s 均未掉线。
+- **自定义域 Origin 白名单**：自定义域 `mc.jint.cc.cd` 生效后，GitHub Pages 会把旧地址 301 到该域，页面 Origin 变为
+  `http://mc.jint.cc.cd`，原白名单不含它导致 WS 握手 403。部署脚本默认 `ALLOWED_ORIGIN` 已加入
+  `http://mc.jint.cc.cd` / `https://mc.jint.cc.cd` 并重启网关（仓库 `.env.example` / `docker-compose.yml` 仍为通用示例值）。
+
 ### 变更
 
 - **方块贴图改为 Minecraft Java 1.21.4 官方原版贴图**：替换掉此前的第三方开源贴图包

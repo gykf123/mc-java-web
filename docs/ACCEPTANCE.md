@@ -16,7 +16,7 @@
 | 2 | 可移动、看向、挖掘/放置方块、聊天、看到其他实体 | ✅ | E2E：W 前进 2.79 格、重力落地、射线命中 (8,72,11)、破坏/放置同步、T 聊天回环；离线世界有 1 个机器人实体（盒子人 + 名牌） |
 | 3 | 1080p 平均 FPS ≥60，无明显内存泄漏，VPS 资源占用有数据 | 🟡 | 软件光栅（无 GPU）下限参考：AO 后 1080p 37.5 FPS / 720p 55.6 FPS（无阴影），阴影版 720p 正午 19.2 / 夜晚 27 FPS；30 分钟长稳堆 24.9→24.0MB（峰值 33.4MB）、0 报错；网关 RSS 峰值 100.9MB。**真实 GPU 帧率与 VPS 资源待补** |
 | 4 | 视觉复刻清单完成度 ≥80%，未完成项有说明 | ✅ | 见 `docs/REPLICATION.md`：加权完成度 **97%**，未完成项均标注原因 |
-| 5 | 前端经 GitHub Pages 绑定 `mc.<domain>` 可访问；网关 `wss://api.<domain>`；跨域仅白名单；README 含架构/DNS/部署 | 🟡 | Pages 流水线已成功发布（默认 `github.io` 地址）；自定义域待 DNS。WSS/Nginx/证书配置与脚本全部就绪，**待 VPS + 域名** |
+| 5 | 前端经 GitHub Pages 绑定 `mc.<domain>` 可访问；网关 `wss://api.<domain>`；跨域仅白名单；README 含架构/DNS/部署 | 🟡 | 前端自定义域已生效：`mc.jint.cc.cd`（CNAME → GitHub Pages，http/https 均 200，`gykf123.github.io/mc-java-web/` 301 过去）；公网网关为 Cloudflare 命名隧道 `wss://mcgw.fesui67.de5.net/ws`（白名单已含 `mc.jint.cc.cd`）。`api.<domain>` 的 VPS 反代/Nginx/证书配置已就绪，**待 VPS** |
 | 6 | 仓库零密钥，两条 Actions 流水线均为绿色 | ✅ | 仓库无密钥（`.env` 已忽略，扫描无命中）；Pages 流水线 success；Gateway 流水线 success（preflight 检测到无 Secrets，按设计跳过部署并输出 warning） |
 | 7 | **Paper 插件形态中继**：jar 放入 `plugins/` 即部署；控制台打印在线体验链接；构建/安装/配置写入 README | ✅ | 本地真实 Paper 1.20.4 (build 499) 加载 `McWebRelay-0.1.0.jar`，控制台打印中继端点与体验链接；**纯协议中继**：插件进程内真实 TCP 登录，服务端日志出现具名玩家 `joined the game` / `logged in with entity id`；`scripts/test-paper-relay.mjs` 12/12 PASS；`frontend/e2e/paper-frontend.mjs` 进入世界→移动→挖掘→放置→聊天 PASS（临时实例，验收后已停止）。多会话 TPS 影响未测 |
 
@@ -142,6 +142,14 @@ timeout 150 node scripts/test-paper-relay.mjs     → 12/12 PASS
 
 # 真实服务器链路（Cloudflare 命名隧道 → 本机网关 3001 → 真实 1.21.4 服务器）
   进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置 均通过；iPad Safari 真机可玩
+  2026-12-24 复验（裸协议探针 25s，`jint.mcsh.gg:25565`，1.21.4）：
+    login 2s；update_time × 25（每秒一次，tickDayTime=true）；experience × 1；player_info × 4（MCWebCam / deepseekv41flash）；
+    spawn_entity × 65、entity_move_look × 2965、rel_entity_move × 1731、system_chat × 10
+    → time / experience / player_info / spawn_entity 真实下发链路全部到达；前端已登录账号（MCWebCam）在线上域名
+      `http://mc.jint.cc.cd/` → `wss://mcgw.fesui67.de5.net/ws` 真机走动 / 挖方块 / 暂停菜单 / 聊天均正常
+  ⚠️ 2026-12-24 发现并修复：自定义域 `mc.jint.cc.cd` 生效后，GitHub Pages 会把 `gykf123.github.io/mc-java-web/` 301 到
+    `http://mc.jint.cc.cd/`，页面 Origin 变为 `http://mc.jint.cc.cd`，而部署脚本的 `ALLOWED_ORIGIN` 白名单没包含它 → WS 握手 403。
+    已把 `http://mc.jint.cc.cd` 与 `https://mc.jint.cc.cd` 加入 `start-mc-gateway.sh` 默认白名单并重启网关，复测进服正常。
 
 # 触屏端到端（Chromium hasTouch + CDP Input.dispatchTouchEvent，offline 网关 3002 + vite 5174）
 cd frontend && npm run e2e:touch                   → 15/15 PASS

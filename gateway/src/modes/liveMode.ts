@@ -138,6 +138,12 @@ export class LiveMode {
       checkTimeoutInterval: 30000,
     })
     s.client = client
+    // 1.21.4 服务器（含反挂机插件）会高频下发 play ping，原版客户端收到必须回 pong；
+    // 不回包时服务端约 60 秒后以 disconnect.timeout 踢出（keep_alive 自动应答无效）
+    client.on('ping', (packet: { id: number }) => {
+      if (s.closed || s.client !== client) return
+      try { client.write('pong', { id: packet.id }) } catch { /* 连接正在关闭 */ }
+    })
     let settled = false
     // 超时守护：connectTimeout 只覆盖 TCP 建连，休眠服务器在握手阶段可能长久无响应，这里兜底
     s.timer = setTimeout(() => {
