@@ -12,12 +12,6 @@
   服务器约 60 秒后按 `disconnect.timeout` 踢出，与 AuthMe 登录无关。网关 live 模式现监听上游 `ping` 并回落相同
   `id` 的 `pong`（`gateway/src/modes/liveMode.ts`）。实测：不回 pong 时登录后 60 秒被踢；修复后经本地与公网网关
   连续在线 85s / 72s 均未掉线。
-- **自定义域 Origin 白名单**：自定义域 `mc.jint.cc.cd` 生效后，GitHub Pages 会把旧地址 301 到该域，页面 Origin 变为
-  `http://mc.jint.cc.cd`，原白名单不含它导致 WS 握手 403。部署脚本默认 `ALLOWED_ORIGIN` 已加入
-  `http://mc.jint.cc.cd` / `https://mc.jint.cc.cd` 并重启网关（仓库 `.env.example` / `docker-compose.yml` 仍为通用示例值）。
-
-### 变更
-
 - **方块贴图改为 Minecraft Java 1.21.4 官方原版贴图**：替换掉此前的第三方开源贴图包
   [Pixel Perfection](https://github.com/minetest-texture-packs/Pixel-Perfection)（CC-BY-SA 4.0）。
   `frontend/public/textures/atlas.png` 现逐格取自官方客户端（图集随后扩充为 256×64 / 50 槽位，见下方「方块种类扩充」）
