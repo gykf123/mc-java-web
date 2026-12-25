@@ -125,6 +125,15 @@ public final class RelayServer extends WebSocketServer {
         return sessions.size();
     }
 
+    /** 该玩家名是否对应一个活跃的浏览器会话（用于反作弊豁免判定）。 */
+    public boolean isWebSession(String playerName) {
+        if (playerName == null) return false;
+        for (RelaySession s : sessions.values()) {
+            if (playerName.equals(s.username())) return true;
+        }
+        return false;
+    }
+
     public void broadcast(JsonObject msg) {
         String text = msg.toString();
         for (WebSocket conn : sessions.keySet()) {
