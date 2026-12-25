@@ -24,6 +24,7 @@ public final class StateIdMapper {
 
     private final Object stateRegistry;
     private final Method fromId;
+    private final Method stateByIdStatic;
     private final Method getBukkitMaterial;
     private final Map<Integer, Integer> cache = new HashMap<>();
     private final boolean available;
@@ -31,17 +32,31 @@ public final class StateIdMapper {
     public StateIdMapper() {
         Object reg = null;
         Method byId = null;
+        Method staticById = null;
         Method material = null;
         try {
             Class<?> blockClass = Class.forName("net.minecraft.world.level.block.Block");
-            Field f = findField(blockClass, "q", "BLOCK_STATE_REGISTRY");
-            if (f != null) {
-                f.setAccessible(true);
-                reg = f.get(null);
-                if (reg != null) {
-                    byId = findMethod(reg.getClass(), "a", "fromId", "byId");
-                    Class<?> stateClass = Class.forName("net.minecraft.world.level.block.state.IBlockData");
-                    material = stateClass.getMethod("getBukkitMaterial");
+            // Paper 1.21.4+ / 26.x（Mojang 映射）：Block.stateById(int) 静态方法
+            // + net.minecraft.world.level.block.state.BlockState#getBukkitMaterial()
+            try {
+                staticById = blockClass.getMethod("stateById", int.class);
+                Class<?> stateClass = Class.forName("net.minecraft.world.level.block.state.BlockState");
+                material = stateClass.getMethod("getBukkitMaterial");
+            } catch (Throwable ignored) {
+                staticById = null;
+                material = null;
+            }
+            if (staticById == null) {
+                // 旧版（1.20.4 混淆名）：Block.q -> a(int) -> IBlockData.getBukkitMaterial()
+                Field f = findField(blockClass, "q", "BLOCK_STATE_REGISTRY");
+                if (f != null) {
+                    f.setAccessible(true);
+                    reg = f.get(null);
+                    if (reg != null) {
+                        byId = findMethod(reg.getClass(), "a", "fromId", "byId");
+                        Class<?> stateClass = Class.forName("net.minecraft.world.level.block.state.IBlockData");
+                        material = stateClass.getMethod("getBukkitMaterial");
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -49,8 +64,9 @@ public final class StateIdMapper {
         }
         this.stateRegistry = reg;
         this.fromId = byId;
+        this.stateByIdStatic = staticById;
         this.getBukkitMaterial = material;
-        this.available = reg != null && byId != null && material != null;
+        this.available = material != null && (staticById != null || (reg != null && byId != null));
     }
 
     public boolean available() {
@@ -65,7 +81,9 @@ public final class StateIdMapper {
         int id = UNKNOWN;
         if (available) {
             try {
-                Object state = fromId.invoke(stateRegistry, stateId);
+                Object state = stateByIdStatic != null
+                        ? stateByIdStatic.invoke(null, stateId)
+                        : fromId.invoke(stateRegistry, stateId);
                 if (state != null) {
                     Object mat = getBukkitMaterial.invoke(state);
                     if (mat instanceof Material m) {
