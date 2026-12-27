@@ -5,7 +5,7 @@ import { Renderer, loadSkinTexture, type RemoteAvatar } from './render/renderer'
 import type { WorkerIn, WorkerOut } from './render/mesher.worker'
 import { GatewayClient, type ConnectionStatus } from './net/client'
 import type { ServerMessage, PlayerState, GatewayMode } from './net/protocol'
-import { Controls, type RayHit } from './input/controls'
+import { Controls, faceFromNormal, type RayHit } from './input/controls'
 import { TouchControls, isTouchDevice } from './input/touch'
 import { Hud } from './hud/hud'
 import { loadAtlasTexture, PACK_ATLAS_URL, createCrackTexture } from './textures/atlas'
@@ -89,6 +89,9 @@ let renderRadius = 3
 let localHealth = 20
 let localFood = 20
 let lastMoveSentAt = 0
+let lastSentYaw = 0
+let lastSentPitch = 0
+let lastSentOnGround = false
 let spawnPoint = { x: 0.5, y: 70, z: 0.5 }
 let selfId = ''
 const bootAt = performance.now()
@@ -346,6 +349,7 @@ function onServerMessage(msg: ServerMessage): void {
       teleportCount += 1
       lastTeleport = { x: msg.x, y: msg.y, z: msg.z, at: performance.now() }
       controls?.setPose(msg.x, msg.y, msg.z, msg.yaw, msg.pitch)
+      requestMissingChunks(msg.x, msg.z)
       break
     }
     case 'health': {
@@ -386,16 +390,30 @@ function setupControls(): Controls {
     getBlock,
     onMove: (pose) => {
       const now = performance.now()
-      if (now - lastMoveSentAt < 50) return
+      const lookChanged = Math.abs(pose.yaw - lastSentYaw) > 0.01 || Math.abs(pose.pitch - lastSentPitch) > 0.01
+      const groundChanged = pose.onGround !== lastSentOnGround
+      // 位置高频更新可节流，但转头与着地状态必须立即上报（空中挖掘降速 5 倍）
+      if (!lookChanged && !groundChanged && now - lastMoveSentAt < 50) return
       lastMoveSentAt = now
+      lastSentYaw = pose.yaw
+      lastSentPitch = pose.pitch
+      lastSentOnGround = pose.onGround
       client?.send({ type: 'move', x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, onGround: pose.onGround })
     },
     onBreak: (x, y, z) => {
-      // 破坏当前瞄准的方块：改为空气
+      // 破坏当前瞄准的方块：改为空气（live 模式下是挖掘收尾包）
       if (!client?.isOpen) return
       client.send({ type: 'block_set', x, y, z, id: AIR })
     },
-    onPlace: (x, y, z) => {
+    onDigStart: (hit) => {
+      if (!client?.isOpen) return
+      client.send({ type: 'dig', x: hit.x, y: hit.y, z: hit.z, id: hit.id, action: 'start' })
+    },
+    onDigAbort: (hit) => {
+      if (!client?.isOpen) return
+      client.send({ type: 'dig', x: hit.x, y: hit.y, z: hit.z, action: 'abort' })
+    },
+    onPlace: (hit) => {
       if (!client?.isOpen) return
       // 只有手持真实方块物品才能放置；空手或非方块物品直接忽略（不凭空造方块）
       const id = hud.selectedItem?.blockId
@@ -403,7 +421,13 @@ function setupControls(): Controls {
         hud.toast('手上没有可放置的方块', 1200)
         return
       }
-      client.send({ type: 'block_set', x, y, z, id })
+      client.send({
+        type: 'block_set',
+        x: hit.x + hit.nx, y: hit.y + hit.ny, z: hit.z + hit.nz,
+        id,
+        // 附上命中面法线方向：live 模式据此还原原版 block_place（location=被点击方块 + direction=面号）
+        face: faceFromNormal(hit.nx, hit.ny, hit.nz),
+      })
     },
     onHotbarSelect: (index) => {
       audio.play('click', 'stone', 0.5)

@@ -190,6 +190,8 @@ export interface BlockRegistryLike {
 
 let cachedRegistry: BlockRegistryLike | null = null
 let cachedVersion = ''
+/** 按版本缓存 stateId → 前端调色板 id，供 block_change 实时更新复用 */
+const statePaletteCache = new Map<string, Map<number, number>>()
 const nodeRequire = createRequire(import.meta.url)
 
 function getRegistry(version: string): BlockRegistryLike {
@@ -199,6 +201,21 @@ function getRegistry(version: string): BlockRegistryLike {
   cachedRegistry = registry
   cachedVersion = version
   return registry
+}
+
+/** 把上游 block_change 的协议 stateId 映射到前端 0..142 调色板 id */
+export function stateIdToPalette(stateId: number, version = '1.20.4'): number {
+  let cache = statePaletteCache.get(version)
+  if (!cache) {
+    cache = new Map<number, number>()
+    statePaletteCache.set(version, cache)
+  }
+  const hit = cache.get(stateId)
+  if (hit !== undefined) return hit
+  const name = getRegistry(version).blocksByStateId[stateId]?.name
+  const id = name === undefined ? BLOCKS.STONE : blockNameToPalette(name)
+  cache.set(stateId, id)
+  return id
 }
 
 /** 把一列区块（含 384 高度）拍平成 y-major 的 Uint8Array 调色板体素 */

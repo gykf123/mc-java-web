@@ -283,11 +283,11 @@ A：按 F3 看坐标、区块坐标与 biome，再用 `node gateway/scripts/veri
 ## 测试
 
 ```bash
-cd frontend && npx vitest run && npx tsc --noEmit   # 120 项单测 + 类型检查
+cd frontend && npx vitest run && npx tsc --noEmit   # 121 项单测 + 类型检查
 cd frontend && npm run e2e                          # Playwright 端到端（键鼠，含背包界面）
 cd frontend && npm run e2e:touch                    # 触屏端到端 15 项（CDP 真实 touch 事件）
 cd frontend && npm run bench                        # 1080p 性能基准
-cd gateway  && npm test                             # 107 项（含集成测试与背包点击预测）
+cd gateway  && npm test                             # 110 项（含集成测试与背包点击预测）
 mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 ```
 
@@ -295,9 +295,9 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 
 | 测试 | 结果 |
 |---|---|
-| 前端单测 | 120/120 通过（18 文件） |
+| 前端单测 | 121/121 通过（18 文件） |
 | 前端类型检查 | exit 0 |
-| 网关单测 + 集成 | 107/107 通过（8 文件） |
+| 网关单测 + 集成 | 110/110 通过（9 文件） |
 | E2E | 19/19 通过（首屏 446ms / 49 区块 / W 前进 2.6 格 / 按住挖掘显示裂纹 / 挖掘放置 / 聊天回环 / F3 / Tab 玩家列表 / 零异常） |
 | 触屏 E2E | 15/15 通过（`?touch=1` + CDP touch：摇杆前进 2.86 格 / 滑动转视角 25° / 点按挖掘 / 长按放置 / 跳跃 / 聊天按钮 / 零异常） |
 | 性能基准 | 1080p 首屏 314ms、38.3 FPS、59 draw calls、JS 堆峰值 23.7MB、网关 RSS 99.3MB（SwiftShader 软光栅 + 本机 load 3.6，波动大，仅作下限参考） |

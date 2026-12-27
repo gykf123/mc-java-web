@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import type { Client } from 'minecraft-protocol'
 import { SEA_LEVEL, CHUNK_SIZE, WORLD_HEIGHT, BLOCK_NAMES } from '../world/blocks.js'
 import { rleEncode, u8ToBase64 } from '../world/world.js'
-import { blocksToVoxels, chunkBiomes, type ChunkLike } from '../world/liveChunk.js'
+import { blocksToVoxels, chunkBiomes, stateIdToPalette, type ChunkLike } from '../world/liveChunk.js'
 import { createItemCodec, type ItemCodec } from '../world/items.js'
 import { normalizeSelectedSlot } from '../world/hotbar.js'
 import {
@@ -29,9 +29,54 @@ const mcProtocol = require('minecraft-protocol') as typeof import('minecraft-pro
 const prismarineChunk = require('prismarine-chunk') as (v: string) => new (o: { minY: number; worldHeight: number }) => ChunkLike
 const prismarineNbt = require('prismarine-nbt') as { simplify: (n: unknown) => unknown }
 const prismarineChat = require('prismarine-chat') as (v: string) => new (m: unknown) => { toString(): string }
-const mcData = require('minecraft-data') as (v: string) => { entities?: Record<number, { name: string; displayName?: string }> }
+const mcData = require('minecraft-data') as (v: string) => {
+  entities?: Record<number, { name: string; displayName?: string }>
+  blocksByName?: Record<string, { hardness?: number; material?: string }>
+  itemsByName?: Record<string, { id: number }>
+  materials?: Record<string, Record<number, number> | undefined>
+}
 
 export const LIVE_NOTICE = '已连接真实 Minecraft 服务器（离线登录 offline 模式）'
+
+/** 1.21.2+ 才有 player_loaded（客户端地形加载完成回执）；旧版本发送会因未知包名抛错 */
+export function supportsPlayerLoaded(version: string): boolean {
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version)
+  if (!m) return false
+  const major = Number(m[1])
+  const minor = Number(m[2])
+  const patch = Number(m[3] ?? 0)
+  if (major !== 1) return major > 1
+  if (minor !== 21) return minor > 21
+  return patch >= 2
+}
+
+/** 递增的方块操作序列号（1.21.2+ 服务端用它确认方块变更预测，0 会被当作未确认） */
+function nextDigSeq(s: { digSeq: number }): number {
+  s.digSeq = (s.digSeq + 1) % 2147483647
+  return s.digSeq
+}
+
+/**
+ * 估算原版生存服务器破坏方块所需毫秒数（≈ prismarine-block 的 digTime）。
+ * 前端进度条仅为手感预览，真正的 block_dig status=2 必须等够服务器累计的破坏进度，
+ * 否则服务端会忽略这次收尾（表现就是「挖了很久不掉方块」）。
+ */
+export function vanillaDigMs(version: string, paletteId: number | undefined, heldItemName: string | undefined, onGround = true): number {
+  const data = mcData(version)
+  const name = paletteId === undefined ? undefined : BLOCK_NAMES[paletteId]
+  const block = name ? data.blocksByName?.[name] : undefined
+  if (!block || typeof block.hardness !== 'number') return 1600
+  if (block.hardness < 0) return Infinity
+  const item = heldItemName ? data.itemsByName?.[heldItemName] : undefined
+  const multipliers = block.material ? data.materials?.[block.material] : undefined
+  const speed = item && multipliers ? (multipliers[item.id] ?? 1) : 1
+  const canHarvest = Boolean(item && multipliers && multipliers[item.id] !== undefined)
+  // 原版：离地挖掘有 5 倍减速惩罚
+  const effectiveSpeed = onGround ? speed : speed / 5
+  const delta = effectiveSpeed / block.hardness / (canHarvest ? 30 : 100)
+  if (delta >= 1) return 50
+  return Math.ceil(1 / delta) * 50
+}
 
 interface LiveSession {
   id: string
@@ -61,6 +106,14 @@ interface LiveSession {
   stateId: number
   /** 服务器当前选中的快捷栏槽 0-8 */
   selectedSlot: number
+  /** 1.21.2+ 的 block_dig/block_place 递增序列号（服务端据此确认方块变更预测） */
+  digSeq: number
+  /** 当前按住挖掘的方块（dig start 记录；block_set(id=0) 或 dig abort 结束） */
+  digTarget: { x: number; y: number; z: number } | null
+  /** 兜底挖掘计时器：未收到 dig start 时直接 block_set(id=0) 的自动化路径 */
+  digTimer: NodeJS.Timeout | null
+  /** position_look 心跳：Paper 1.21.4 只在持续收到位置包时推进挖掘/游泳等玩家 tick */
+  moveHeartbeat: NodeJS.Timeout | null
 }
 
 export interface LiveModeOptions {
@@ -117,13 +170,14 @@ export class LiveMode {
       return
     }
     const viewRadius = Math.min(this.opts.renderRadius, Math.max(1, viewDistance ?? this.opts.renderRadius))
-    const state: PlayerState = { id, name, x: 0.5, y: 64, z: 0.5, yaw: 0, pitch: 0 }
+    const state: PlayerState = { id, name, x: 0.5, y: 64, z: 0.5, yaw: 0, pitch: 0, onGround: true }
     const s: LiveSession = {
       id, name, sink, client: null as unknown as Client, state, viewRadius,
       known: new Set(), queue: [], draining: false,
       lastMoveAt: 0, lastChatAt: 0,
       ready: false, retriesLeft: this.opts.maxRetries ?? 4, closed: false, timer: null,
       rawSlots: new Array<RawSlot>(WINDOW_SLOTS).fill(null), rawCursor: null, stateId: 0, selectedSlot: 0,
+      digSeq: 0, digTarget: null, digTimer: null, moveHeartbeat: null,
     }
     this.sessions.set(id, s)
     this.connect(s)
@@ -183,6 +237,15 @@ export class LiveMode {
       // 登录成功后先声明「背包尚未同步」：全空，前端据此显示空手，绝不使用任何本地默认物品
       this.sendInventory(s)
       s.retriesLeft = 0
+      // 1.21.2+：回执「地形已加载」。不发这个包时服务端会一直把玩家当加载中，
+      // 移动与挖掘/放置都被按「不在该位置」丢弃（Paper 1.21.4 实测：只能聊天，挖不动方块）
+      if (supportsPlayerLoaded(this.opts.version)) {
+        try {
+          client.write('player_loaded', {})
+        } catch {
+          /* 协议不支持时忽略 */
+        }
+      }
     })
 
     // 整个背包同步（window_items）：windowId=0 是玩家背包，容器槽 0..45（含盔甲/主背包/快捷栏/副手）
@@ -242,10 +305,72 @@ export class LiveMode {
       this.enqueueChunk(s, packet.x, packet.z, packet.chunkData)
     })
 
-    client.on('position', (p: { x: number; y: number; z: number; yaw: number; pitch: number; flags?: number }) => {
-      Object.assign(s.state, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch })
-      // 服务器权威位置（传送/重生/纠正），前端需要硬同步
-      s.sink.send({ type: 'teleport', x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch })
+    // 1.20.1–1.21.4 单方块变更（挖掘、放置、他人改动均走此包）；
+    // 不转发时前端画面会停留在旧方块，出现「挖掉了却还挡路」。
+    const onBlockChange = (p: { location: { x: number; y: number; z: number }; type?: number; blockState?: number }) => {
+      const stateId = p.type ?? p.blockState
+      if (typeof stateId !== 'number' || !p.location) return
+      const d = s.digTarget
+      if (stateId === 0 && d && d.x === p.location.x && d.y === p.location.y && d.z === p.location.z) {
+        // 服务器确认方块已破坏：清掉待发的 status 2，避免影响下一次挖掘序列号
+        if (s.digTimer) { clearTimeout(s.digTimer); s.digTimer = null }
+        s.digTarget = null
+      }
+      s.sink.send({
+        type: 'block_set',
+        x: p.location.x, y: p.location.y, z: p.location.z,
+        id: stateIdToPalette(stateId, this.opts.version),
+      })
+    }
+    client.on('block_change', onBlockChange)
+    client.on('block_update', onBlockChange as never)
+
+    client.on('position', (p: { x: number; y: number; z: number; yaw: number; pitch: number; flags?: number | { _value?: number }; teleportId?: number }) => {
+      // flags 的 0x08/0x10 表示 yaw/pitch 是相对增量，此时不能把 0 当成绝对视角覆盖输入框
+      const flagBits = typeof p.flags === 'number' ? p.flags : (p.flags?._value ?? 0)
+      const yawAbsolute = (flagBits & 0x08) === 0
+      const pitchAbsolute = (flagBits & 0x10) === 0
+      const prev = { ...s.state }
+      const yaw = yawAbsolute ? p.yaw : prev.yaw
+      const pitch = pitchAbsolute ? p.pitch : prev.pitch
+      // 只有明显跨位置（传送/重生）才硬同步给前端；Paper 会高频发小幅位置纠偏，
+      // 若每次都下发 teleport，会把玩家视角重置为 0° 并打断瞄准与挖掘。
+      const majorTeleport = Math.hypot(p.x - prev.x, p.z - prev.z) > 2 || Math.abs(p.y - prev.y) > 4
+      if (majorTeleport) {
+        Object.assign(s.state, { x: p.x, y: p.y, z: p.z, yaw, pitch })
+        s.sink.send({ type: 'teleport', x: p.x, y: p.y, z: p.z, yaw, pitch })
+        this.abortDig(s)
+      } else {
+        s.state.x = p.x
+        s.state.y = p.y
+        s.state.z = p.z
+      }
+      // 确认传送：不回 teleport_confirm 时服务端会一直挂起等待，并丢弃后续移动包
+      if (typeof p.teleportId === 'number') {
+        try {
+          client.write('teleport_confirm', { teleportId: p.teleportId })
+        } catch {
+          /* 协议差异时忽略 */
+        }
+      }
+      // 收到服务器权威出生坐标后才启动 position_look 心跳：
+      // 提前发 (0,0,0) 会被 Paper 判为瞬间移动并踢出（Flying is not enabled）。
+      // 站定挖掘时前端不产生 move 消息，但没有持续 position_look 时 Paper 1.21.4 不会累计破坏进度。
+      if (!s.moveHeartbeat) {
+        s.moveHeartbeat = setInterval(() => {
+          if (s.closed || s.client !== client) return
+          try {
+            client.write('position_look', {
+              x: s.state.x, y: s.state.y, z: s.state.z,
+              yaw: s.state.yaw, pitch: s.state.pitch,
+              // MovementFlags 是位域对象；传数字 1 会被序列化成 0（始终视为空中，挖掘降速 5 倍）
+              flags: { onGround: s.state.onGround === true },
+            })
+          } catch {
+            /* 上游已断开：由 end/error 事件清理 */
+          }
+        }, 100)
+      }
     })
 
     client.on('player_info', (packet: { action: number; data: Array<{ uuid: string; player?: { name: string; properties?: GameProfileProperty[] }; gamemode?: number }> }) => {
@@ -423,13 +548,15 @@ export class LiveMode {
     switch (msg.type) {
       case 'move': {
         const now = Date.now()
-        if (now - s.lastMoveAt < 50) return
+        const lookChanged = Math.abs(msg.yaw - s.state.yaw) > 0.01 || Math.abs(msg.pitch - s.state.pitch) > 0.01
+        const groundChanged = (msg.onGround === true) !== (s.state.onGround === true)
+        if (!lookChanged && !groundChanged && now - s.lastMoveAt < 50) return
         s.lastMoveAt = now
-        Object.assign(s.state, { x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, pitch: msg.pitch })
+        Object.assign(s.state, { x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, pitch: msg.pitch, onGround: msg.onGround === true })
         // 1.19+ 的 position_look 用 flags(MovementFlags) 位掩码表示 onGround，1.21.4 无 onGround 字段
         s.client.write('position_look', {
           x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw, pitch: msg.pitch,
-          flags: msg.onGround === true ? 1 : 0,
+          flags: { onGround: msg.onGround === true },
         })
         break
       }
@@ -452,21 +579,68 @@ export class LiveMode {
         }
         break
       }
+      case 'dig': {
+        // 按住挖掘的原版时序：start（status 0）→ 等够服务器破坏时间 → status 2 收尾；abort 发 status 1
+        if (msg.action === 'start') {
+          this.abortDig(s)
+          const target = { x: msg.x, y: msg.y, z: msg.z }
+          s.digTarget = target
+          const held = this.decodeSlot(s.rawSlots[36 + s.selectedSlot])
+          const holdMs = vanillaDigMs(this.opts.version, msg.id, held?.name, s.state.onGround !== false)
+          s.client.write('block_dig', { status: 0, location: target, face: 1, sequence: nextDigSeq(s) })
+          if (isFinite(holdMs)) {
+            s.digTimer = setTimeout(() => {
+              s.digTimer = null
+              if (s.closed || !s.digTarget || s.digTarget.x !== target.x || s.digTarget.y !== target.y || s.digTarget.z !== target.z) return
+              s.digTarget = null
+              try {
+                s.client.write('block_dig', { status: 2, location: target, face: 1, sequence: nextDigSeq(s) })
+              } catch {
+                /* 上游已断开：忽略 */
+              }
+            }, Math.max(120, holdMs + 200))
+          }
+        } else if (s.digTarget && s.digTarget.x === msg.x && s.digTarget.y === msg.y && s.digTarget.z === msg.z) {
+          this.abortDig(s)
+        }
+        break
+      }
       case 'block_set': {
-        // 真实服务器：id === 0 视为挖掘，其他视为在目标方块相邻面放置
+        // 真实服务器：id === 0 视为挖掘收尾，其他视为在目标方块相邻面放置
         if (msg.id === 0) {
-          s.client.write('block_dig', { status: 0, location: { x: msg.x, y: msg.y, z: msg.z }, face: 1, sequence: 0 })
-          s.client.write('block_dig', { status: 2, location: { x: msg.x, y: msg.y, z: msg.z }, face: 1, sequence: 0 })
+          if (s.digTarget && s.digTarget.x === msg.x && s.digTarget.y === msg.y && s.digTarget.z === msg.z) {
+            // 正常 dig start 流程由定时器按服务端真实耗时收尾；前端预测提前结束时不重复发 status 2
+            break
+          }
+          // 兜底：自动化/E2E 直接发 block_set(id=0) 时，起手后保持一段时间再收尾
+          s.client.write('block_dig', { status: 0, location: { x: msg.x, y: msg.y, z: msg.z }, face: 1, sequence: nextDigSeq(s) })
+          if (s.digTimer) clearTimeout(s.digTimer)
+          s.digTimer = setTimeout(() => {
+            s.digTimer = null
+            if (s.closed) return
+            try {
+              s.client.write('block_dig', { status: 2, location: { x: msg.x, y: msg.y, z: msg.z }, face: 1, sequence: nextDigSeq(s) })
+            } catch {
+              /* 上游已断开：忽略 */
+            }
+          }, 1600)
         } else {
+          // 原版 block_place 的 location 是「被点击的方块」，direction 是命中面；
+          // 前端传来的是相邻放置坐标 + 面号，这里按法线回退一格还原被点击方块。
+          const normals: Record<number, [number, number, number]> = {
+            0: [0, -1, 0], 1: [0, 1, 0], 2: [0, 0, -1], 3: [0, 0, 1], 4: [-1, 0, 0], 5: [1, 0, 0],
+          }
+          const face = msg.face ?? 1
+          const [nx, ny, nz] = normals[face] ?? normals[1]
           s.client.write('block_place', {
             hand: 0,
-            location: { x: msg.x, y: msg.y, z: msg.z },
-            direction: 1,
+            location: { x: msg.x - nx, y: msg.y - ny, z: msg.z - nz },
+            direction: face,
             cursorX: 0.5, cursorY: 0.5, cursorZ: 0.5,
             insideBlock: false,
             // 1.21.4 新增字段；缺省会触发序列化错误
             worldBorderHit: false,
-            sequence: 0,
+            sequence: nextDigSeq(s),
           })
         }
         break
@@ -520,6 +694,23 @@ export class LiveMode {
       }
       default:
         break
+    }
+  }
+
+  /** 取消当前挖掘（发 ABORT_DESTROY_BLOCK）并清掉兜底计时器 */
+  private abortDig(s: LiveSession): void {
+    if (s.digTimer) {
+      clearTimeout(s.digTimer)
+      s.digTimer = null
+    }
+    const target = s.digTarget
+    s.digTarget = null
+    if (!target || s.closed) return
+    try {
+      // 原版取消挖掘时 face 固定为 0
+      s.client.write('block_dig', { status: 1, location: target, face: 0, sequence: nextDigSeq(s) })
+    } catch {
+      /* 上游已断开：忽略 */
     }
   }
 
@@ -611,6 +802,8 @@ export class LiveMode {
     if (s.closed) return
     s.closed = true
     if (s.timer) { clearTimeout(s.timer); s.timer = null }
+    if (s.digTimer) { clearTimeout(s.digTimer); s.digTimer = null }
+    if (s.moveHeartbeat) { clearInterval(s.moveHeartbeat); s.moveHeartbeat = null }
     this.sessions.delete(s.id)
     try {
       s.client.end(reason)

@@ -30,7 +30,7 @@ export interface ControlsOptions {
   getBlock: (x: number, y: number, z: number) => number
   onMove: (pose: Pose) => void
   onBreak: (x: number, y: number, z: number) => void
-  onPlace: (x: number, y: number, z: number) => void
+  onPlace: (hit: RayHit) => void
   onHotbarSelect: (index: number) => void
   onToggleDebug: () => void
   onTogglePlayerList: () => void
@@ -40,6 +40,10 @@ export interface ControlsOptions {
   onSprintChange?: (sprinting: boolean) => void
   /** 挖掘进度回调（0..1）；hit 为 null 表示无目标/已取消 */
   onBreakProgress?: (hit: RayHit | null, progress: number) => void
+  /** 按住挖掘开始（真实服务器需要提前告知起手，服务端才好按时间累计进度） */
+  onDigStart?: (hit: RayHit) => void
+  /** 挖掘中断（松开左键 / 目标切换），通知服务端取消 */
+  onDigAbort?: (hit: RayHit) => void
   /** 挥动手臂（挖掘/放置时触发，用于第一人称动画） */
   onSwing?: () => void
   /** 是否允许此刻锁定指针（例如聊天输入框打开时禁止） */
@@ -86,6 +90,8 @@ export class Controls {
   private breaking = false
   private breakProgress = 0
   private breakTargetKey = ''
+  /** 正在挖掘的目标（用于起手/取消通知服务端） */
+  private breakTargetHit: RayHit | null = null
   private readonly handlers: Array<[EventTarget, string, EventListener]> = []
   private disposed = false
 
@@ -118,6 +124,7 @@ export class Controls {
       // movementX/Y 在指针锁定时无边界，直接累加到视角
       this.pose.yaw = wrapDeg(this.pose.yaw + ev.movementX * MOUSE_SENSITIVITY)
       this.pose.pitch = clamp(this.pose.pitch + ev.movementY * MOUSE_SENSITIVITY, -89.9, 89.9)
+      this.notifyLook()
     }) as EventListener)
 
     this.on(canvas, 'mousedown', ((ev: MouseEvent) => {
@@ -266,6 +273,7 @@ export class Controls {
     if (dxPx === 0 && dyPx === 0) return
     this.pose.yaw = wrapDeg(this.pose.yaw + dxPx * sensitivity)
     this.pose.pitch = clamp(this.pose.pitch + dyPx * sensitivity, -89.9, 89.9)
+    this.notifyLook()
   }
 
   /** 虚拟按键（跳跃/潜行）：复用键盘按键集合，物理与键盘完全一致 */
@@ -290,8 +298,16 @@ export class Controls {
 
   /** 传送到指定位置并清零速度（welcome / teleport 使用） */
   setPose(x: number, y: number, z: number, yaw = this.pose.yaw, pitch = this.pose.pitch): void {
-    this.pose = { x, y, z, yaw, pitch, onGround: false }
+    const lookChanged = Math.abs(yaw - this.pose.yaw) > 0.01 || Math.abs(pitch - this.pose.pitch) > 0.01
+    const samePos = Math.abs(x - this.pose.x) < 1e-4 && Math.abs(y - this.pose.y) < 1e-4 && Math.abs(z - this.pose.z) < 1e-4
+    this.pose = { x, y, z, yaw, pitch, onGround: samePos ? this.pose.onGround : false }
     this.vx = this.vy = this.vz = 0
+    if (lookChanged) this.notifyLook()
+  }
+
+  /** 转头后立即上报服务端：挖掘/交互由服务端按玩家朝向校验 */
+  private notifyLook(): void {
+    this.opts.onMove?.({ ...this.pose })
   }
 
   // ---------- 每帧更新 ----------
@@ -347,6 +363,8 @@ export class Controls {
     const beforeX = p.x
     const beforeY = p.y
     const beforeZ = p.z
+    const beforeYaw = p.yaw
+    const beforePitch = p.pitch
 
     this.moveAxis('x', this.vx * dt)
     this.moveAxis('z', this.vz * dt)
@@ -359,8 +377,10 @@ export class Controls {
     if (Math.abs(this.vz) < 0.002) this.vz = 0
 
     const moved = Math.abs(p.x - beforeX) > 1e-5 || Math.abs(p.y - beforeY) > 1e-5 || Math.abs(p.z - beforeZ) > 1e-5
+      || Math.abs(p.yaw - beforeYaw) > 1e-3 || Math.abs(p.pitch - beforePitch) > 1e-3
     this.updateTarget()
     this.tickBreak(dt)
+    // 纯转头也要上报：服务端据此校验挖掘朝向，且心跳里需要最新 yaw/pitch
     if (moved) this.opts.onMove({ ...p })
   }
 
@@ -370,6 +390,7 @@ export class Controls {
     this.breaking = true
     this.breakProgress = 0
     this.breakTargetKey = ''
+    this.breakTargetHit = null
     this.opts.onSwing?.()
   }
 
@@ -379,6 +400,9 @@ export class Controls {
     this.breaking = false
     this.breakProgress = 0
     this.breakTargetKey = ''
+    const hit = this.breakTargetHit
+    this.breakTargetHit = null
+    if (hit) this.opts.onDigAbort?.(hit)
     this.opts.onBreakProgress?.(null, 0)
   }
 
@@ -392,8 +416,13 @@ export class Controls {
     }
     const key = `${hit.x},${hit.y},${hit.z}`
     if (key !== this.breakTargetKey) {
+      // 目标换了：先取消上一块的挖掘，再对新目标起手（真实服务器靠起手包开始计时）
+      const prev = this.breakTargetHit
+      if (prev) this.opts.onDigAbort?.(prev)
       this.breakTargetKey = key
+      this.breakTargetHit = hit
       this.breakProgress = 0
+      if (isFinite(blockHardness(hit.id))) this.opts.onDigStart?.(hit)
     }
     const hardness = blockHardness(hit.id)
     if (!isFinite(hardness)) {
@@ -407,6 +436,7 @@ export class Controls {
       this.breaking = false
       this.breakProgress = 0
       this.breakTargetKey = ''
+      this.breakTargetHit = null
       this.opts.onBreak(hit.x, hit.y, hit.z)
       this.opts.onBreakProgress?.(null, 0)
     }
@@ -538,7 +568,7 @@ export class Controls {
     if (this.overlapsPlayer(x, y, z)) return
     this.lastPlaceAt = now
     this.opts.onSwing?.()
-    this.opts.onPlace(x, y, z)
+    this.opts.onPlace(hit)
   }
 
   private overlapsPlayer(x: number, y: number, z: number): boolean {
@@ -657,4 +687,14 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function mod(v: number, n: number): number {
   return ((v % n) + n) % n
+}
+
+/** 把命中面的法线转成 1.20+ block_place 的 direction（0下/1上/2北/3南/4西/5东） */
+export function faceFromNormal(nx: number, ny: number, nz: number): number {
+  if (ny > 0) return 1
+  if (ny < 0) return 0
+  if (nz > 0) return 3
+  if (nz < 0) return 2
+  if (nx > 0) return 5
+  return 4
 }
