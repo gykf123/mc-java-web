@@ -1,6 +1,6 @@
 // 射线拾取 / 视角方向 / 坐标换算单测（纯函数，不实例化依赖 DOM 的 Controls）。
 import { describe, expect, it } from 'vitest'
-import { raycastVoxels, viewDirection, wrapDeg } from '../src/input/controls'
+import { faceFromNormal, raycastVoxels, viewDirection, wrapDeg } from '../src/input/controls'
 
 describe('viewDirection（MC 语义）', () => {
   it('yaw=0, pitch=0 面向 +Z', () => {
@@ -84,5 +84,16 @@ describe('wrapDeg', () => {
     expect(wrapDeg(360)).toBe(0)
     expect(wrapDeg(-1)).toBe(359)
     expect(wrapDeg(-450)).toBe(270)
+  })
+})
+
+describe('faceFromNormal（放置面号）', () => {
+  it('与 1.20+ block_place 的 direction 一致：0下/1上/2北/3南/4西/5东', () => {
+    expect(faceFromNormal(0, -1, 0)).toBe(0)
+    expect(faceFromNormal(0, 1, 0)).toBe(1)
+    expect(faceFromNormal(0, 0, -1)).toBe(2)
+    expect(faceFromNormal(0, 0, 1)).toBe(3)
+    expect(faceFromNormal(-1, 0, 0)).toBe(4)
+    expect(faceFromNormal(1, 0, 0)).toBe(5)
   })
 })

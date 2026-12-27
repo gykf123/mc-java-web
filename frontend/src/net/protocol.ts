@@ -27,7 +27,9 @@ export type ClientMessage =
   | { type: 'hello'; username: string; version?: string; viewDistance?: number }
   | { type: 'move'; x: number; y: number; z: number; yaw: number; pitch: number; onGround?: boolean }
   | { type: 'chat'; text: string }
-  | { type: 'block_set'; x: number; y: number; z: number; id: number }
+  | { type: 'block_set'; x: number; y: number; z: number; id: number; face?: number }
+  /** 按住挖掘时序：start 起手 / abort 取消（收尾仍发 block_set id=0） */
+  | { type: 'dig'; x: number; y: number; z: number; id?: number; action: 'start' | 'abort' }
   | { type: 'viewport'; radius: number }
   | { type: 'chunk_request'; cx: number; cz: number }
   | { type: 'select_slot'; index: number }

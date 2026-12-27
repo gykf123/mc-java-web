@@ -145,6 +145,16 @@ timeout 150 node scripts/test-paper-relay.mjs     → 12/12 PASS
 # 真实服务器链路（Cloudflare 命名隧道 → 本机网关 3001 → 真实 1.21.4 服务器）
   进服 / 聊天 / `/register` + `/login` / 移动 / 挖掘放置 均通过；iPad Safari 真机可玩
 
+# 本地真服交互闭环（Vite 5273 → 本地网关 3101 → jint.mcsh.gg:25565，1.21.4 / AuthMe）
+  网关：MODE=live MC_HOST=jint.mcsh.gg MC_PORT=25565 MC_VERSION=1.21.4，npm test 110/110 PASS
+  前端：npx vitest run 121/121 PASS，tsc --noEmit 通过，npm run build 通过
+  Chromium（xvfb-run + swiftshader）真机实测：
+    - 进服 3s，AuthMe `/login` 成功，聊天面板正常，零 console error
+    - 按住左键挖草方块/泥土 → 服务端 block_change type=0 → 前端 getBlock=0，掉落物进入快捷栏
+    - 按 E 打开背包（41 槽）→ 点击快捷栏 36 拿起（光标显示 6）→ 点主背包槽 20 放下（槽 20=6，光标清空）→ Esc 关闭
+    - 服务器上报的 block_change 实时同步到前端（含其他玩家的挖掘）
+  待复验：真实服务器右键放置的完整浏览器 E2E（本地测试点被反复挖掘形成竖井，放置包字段已与 mineflayer 成功包逐项对齐）
+
 
 # 触屏端到端（Chromium hasTouch + CDP Input.dispatchTouchEvent，offline 网关 3002 + vite 5174）
 cd frontend && npm run e2e:touch                   → 15/15 PASS

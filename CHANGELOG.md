@@ -39,6 +39,20 @@
 
 ### 修复
 
+- **1.21.4 真服交互闭环修复（本地网关 → `jint.mcsh.gg:25565` 实测）**：
+  - `teleport_confirm` 与 `player_loaded`（1.21.2+）回执：此前服务端一直把玩家当加载中，移动与挖掘均被忽略。
+  - `position_look` 心跳：站定挖掘时前端不产生移动包，Paper 1.21.4 依赖持续位置包推进挖掘进度；
+    心跳在收到服务器权威出生坐标后才启动，避免初始 `(0,0,0)` 触发「Flying is not enabled」。
+    `MovementFlags` 改为 `{ onGround }` 对象（传数字会被序列化为 false，导致 5 倍挖掘减速与反复纠偏）。
+  - 转头即时上报：鼠标 / 触屏 / `setPose` 的视角变化与 `onGround` 变化立即发 `move`，服务端据此校验挖掘朝向；
+    同坐标位置纠偏不再覆盖玩家视角或打断挖掘。
+  - 挖掘时序：`dig start` 后按原版公式估算服务端破坏耗时（含手持工具与离地惩罚）再发 `block_dig` status 2；
+    `abort` 发 status 1，递增 `sequence`；取消跟随服务端 `position` 硬同步。
+  - 上游 `block_change`（1.20.1–1.21.4）→ `stateIdToPalette` → `block_set` 转发，真实破坏/放置/他人改动即时反映到画面并播放碎屑音效。
+  - 放置包还原原版语义：`block_place` 的 `location` 为被点击方块、`direction` 为命中面（前端 `faceFromNormal` 提供面号）。
+  - 传送后请求缺失区块；`welcome` 中 `onGround` 初值修正。
+  - 新增 `gateway/test/liveProtocol.test.ts`（3 项）与 `frontend/tests/controls.test.ts` 面号测试。
+
 - **真服约 60 秒掉线（disconnect.timeout）**：该服务器（含反挂机插件）会高频下发 play `ping` 包，原版客户端收到后
   逐包回 `pong`；`minecraft-protocol` 只自动回 `keep_alive`、不处理 `ping`（`keepAlive: true` 与周期位置包都无效），
   服务器约 60 秒后按 `disconnect.timeout` 踢出，与 AuthMe 登录无关。网关 live 模式现监听上游 `ping` 并回落相同

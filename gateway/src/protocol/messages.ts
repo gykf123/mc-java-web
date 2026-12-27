@@ -5,7 +5,9 @@ export type ClientMessage =
   | { type: 'hello'; username: string; version?: string; viewDistance?: number }
   | { type: 'move'; x: number; y: number; z: number; yaw: number; pitch: number; onGround?: boolean }
   | { type: 'chat'; text: string }
-  | { type: 'block_set'; x: number; y: number; z: number; id: number }
+  | { type: 'block_set'; x: number; y: number; z: number; id: number; face?: number }
+  /** 按住挖掘时序：start 起手（服务端开始累计进度），abort 取消；收尾仍用 block_set(id=0) */
+  | { type: 'dig'; x: number; y: number; z: number; id?: number; action: 'start' | 'abort' }
   | { type: 'viewport'; radius: number }
   | { type: 'chunk_request'; cx: number; cz: number }
   /** 切换快捷栏选中槽（0-8），网关转成 held_item_slot 发给上游 */
@@ -62,7 +64,15 @@ export function parseClientMessage(raw: unknown): ParsedMessage {
       // 这里放宽到真实服务器范围，否则 live 模式的负 Y 方块无法挖掘/放置
       if (Math.abs(m.x) > 30000000 || Math.abs(m.z) > 30000000 || m.y < -64 || m.y > 320) return { ok: false, error: 'block_out_of_range' }
       if (m.id < 0 || m.id > 255) return { ok: false, error: 'bad_block_id' }
-      return { ok: true, msg: { type: 'block_set', x: m.x, y: m.y, z: m.z, id: m.id } }
+      const face = int(m.face) && m.face >= 0 && m.face <= 5 ? m.face : undefined
+      return { ok: true, msg: { type: 'block_set', x: m.x, y: m.y, z: m.z, id: m.id, face } }
+    }
+    case 'dig': {
+      if (!int(m.x) || !int(m.y) || !int(m.z)) return { ok: false, error: 'bad_dig' }
+      if (Math.abs(m.x) > 30000000 || Math.abs(m.z) > 30000000 || m.y < -64 || m.y > 320) return { ok: false, error: 'dig_out_of_range' }
+      if (m.action !== 'start' && m.action !== 'abort') return { ok: false, error: 'bad_dig_action' }
+      const id = int(m.id) && m.id >= 0 && m.id <= 255 ? m.id : undefined
+      return { ok: true, msg: { type: 'dig', x: m.x, y: m.y, z: m.z, id, action: m.action } }
     }
     case 'viewport': {
       if (!int(m.radius)) return { ok: false, error: 'bad_viewport' }
@@ -134,5 +144,5 @@ export type InventorySlot = {
   blockId?: number
 } | null
 
-export interface PlayerState { id: string; name: string; x: number; y: number; z: number; yaw: number; pitch: number; entity?: boolean; entityType?: string; skinUrl?: string }
+export interface PlayerState { id: string; name: string; x: number; y: number; z: number; yaw: number; pitch: number; onGround?: boolean; entity?: boolean; entityType?: string; skinUrl?: string }
 export interface RemotePlayer extends PlayerState { bot?: boolean }
