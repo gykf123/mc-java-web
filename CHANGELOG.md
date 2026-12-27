@@ -53,6 +53,14 @@
   - 传送后请求缺失区块；`welcome` 中 `onGround` 初值修正。
   - 新增 `gateway/test/liveProtocol.test.ts`（3 项）与 `frontend/tests/controls.test.ts` 面号测试。
 
+- **补齐 1.21.2+ 原版客户端心跳（`tick_end` / `look` / `position`）**：
+  对照 `jint.mcsh.gg:25565`（1.21.4 协议 / ViaVersion 1.21.5 后端）与 mineflayer 成功放置包逐字段复验发现，
+  服务端处理 `block_place` 依赖客户端每 tick 的 `tick_end` 回执以及周期性 `look` / `position` 心跳；
+  只发 `position_look` 时服务端会确认 `sequence`（`acknowledge_player_digging`）却静默回滚放置（背包不扣、无 `block_change`），
+  而挖掘不受影响。网关现对 1.21.2+ 会话每 50ms 发 `tick_end` + `look`、每 1000ms 发 `position`，
+  并在会话关闭时清理定时器。独立 mineflayer 客户端实测放置成功（手持泥土/沙子扣减 + 服务端 `block_change`），
+  浏览器经网关的右键放置 E2E 在该服仍受会话状态差异影响，详见 `docs/ACCEPTANCE.md`。
+
 - **真服约 60 秒掉线（disconnect.timeout）**：该服务器（含反挂机插件）会高频下发 play `ping` 包，原版客户端收到后
   逐包回 `pong`；`minecraft-protocol` 只自动回 `keep_alive`、不处理 `ping`（`keepAlive: true` 与周期位置包都无效），
   服务器约 60 秒后按 `disconnect.timeout` 踢出，与 AuthMe 登录无关。网关 live 模式现监听上游 `ping` 并回落相同

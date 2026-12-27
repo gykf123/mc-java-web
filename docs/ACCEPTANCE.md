@@ -153,7 +153,15 @@ timeout 150 node scripts/test-paper-relay.mjs     → 12/12 PASS
     - 按住左键挖草方块/泥土 → 服务端 block_change type=0 → 前端 getBlock=0，掉落物进入快捷栏
     - 按 E 打开背包（41 槽）→ 点击快捷栏 36 拿起（光标显示 6）→ 点主背包槽 20 放下（槽 20=6，光标清空）→ Esc 关闭
     - 服务器上报的 block_change 实时同步到前端（含其他玩家的挖掘）
-  待复验：真实服务器右键放置的完整浏览器 E2E（本地测试点被反复挖掘形成竖井，放置包字段已与 mineflayer 成功包逐项对齐）
+  放置排障对照（2026-12-27 续）：
+    - 网关发出的 `block_place` 与 mineflayer 成功包逐字段一致（hand/location/direction/cursor*/insideBlock/worldBorderHit/sequence）；
+      服务端对每次放置均回 `acknowledge_player_digging` 确认 sequence，但无 `block_change`、背包不扣。
+    - 独立 mineflayer 客户端（1.21.4 / 同账号同服务器）实测放置成功：服务端回 `block_change type=10` 且手持有消耗，
+      证明协议字段与服务器权限均正常。
+    - 受控实验证实 1.21.2+ 服务端需要 `tick_end` 心跳：同一 mineflayer 会话过滤 `tick_end` 后放置立即失败，
+      恢复后成功；网关已补齐 `tick_end` + `look` + `position` 原版心跳组合。
+  待复验：浏览器经网关的右键放置完整 E2E（补齐心跳后该 ViaVersion 服务器仍静默回滚网关会话的 `block_place`，
+    与 mineflayer 会话存在尚未定位的会话层差异；离线模式与 Paper 协议中继的放置 E2E 均已通过）
 
 
 # 触屏端到端（Chromium hasTouch + CDP Input.dispatchTouchEvent，offline 网关 3002 + vite 5174）
