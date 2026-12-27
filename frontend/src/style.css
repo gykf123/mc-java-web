@@ -842,3 +842,152 @@ body {
     inset: 0 0 100px 0;
   }
 }
+
+/* ---------- 背包界面（E 键） ---------- */
+.inv-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 17;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  cursor: default;
+}
+.inv-screen[hidden] {
+  display: none;
+}
+.inv-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 18px 12px;
+  border-style: solid;
+  border-width: 12px;
+  border-image: var(--panel-slice) 8 fill / 12px stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 12px 0 rgba(0, 0, 0, 0.45), 0 0 0 2px #000, 0 0 40px rgba(0, 0, 0, 0.6);
+}
+.inv-title {
+  font-size: 15px;
+  color: #fff;
+  text-shadow: 2px 2px 0 var(--mc-shadow);
+}
+.inv-sublabel {
+  font-size: 11px;
+  color: #e6e6e6;
+  text-shadow: 1px 1px 0 #2a2a2a;
+  margin-top: 2px;
+}
+.inv-top {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end;
+}
+.inv-grid {
+  display: grid;
+  gap: 2px;
+}
+.inv-grid.armor {
+  grid-template-columns: repeat(4, 40px);
+}
+.inv-grid.offhand {
+  grid-template-columns: 40px;
+}
+.inv-grid.main {
+  grid-template-columns: repeat(9, 40px);
+}
+.inv-grid.hotbar-inv {
+  grid-template-columns: repeat(9, 40px);
+}
+.inv-slot {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: rgba(139, 139, 139, 0.35);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.5), inset -2px -2px 0 rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+}
+.inv-slot:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+.inv-slot .slot-count {
+  font-size: 12px;
+}
+.inv-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 19;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.6));
+}
+.inv-cursor[hidden] {
+  display: none;
+}
+.inv-hint {
+  margin-top: 2px;
+  font-size: 10px;
+  color: #c2c2c2;
+  text-shadow: 1px 1px 0 #2a2a2a;
+  max-width: 380px;
+  line-height: 1.6;
+}
+@media (max-width: 520px), (max-height: 480px) {
+  .inv-grid.main,
+  .inv-grid.hotbar-inv {
+    grid-template-columns: repeat(9, 30px);
+  }
+  .inv-slot {
+    width: 30px;
+    height: 30px;
+  }
+  .inv-grid.armor {
+    grid-template-columns: repeat(4, 30px);
+  }
+  .inv-grid.offhand {
+    grid-template-columns: 30px;
+  }
+  .inv-slot .tile-icon {
+    transform: scale(0.8);
+  }
+  .inv-hint {
+    max-width: 290px;
+  }
+}
+
+/* 触屏：破坏 / 放置 / 背包按钮定位（左下摇杆上方与右侧） */
+.touch-break {
+  left: 150px;
+  bottom: 24px;
+}
+.touch-place {
+  left: 150px;
+  bottom: 100px;
+}
+.touch-bag {
+  left: 20px;
+  bottom: 168px;
+}
+@media (max-height: 420px) {
+  .touch-break {
+    left: 120px;
+    bottom: 12px;
+  }
+  .touch-place {
+    left: 120px;
+    bottom: 72px;
+  }
+  .touch-bag {
+    left: 12px;
+    bottom: 124px;
+  }
+}

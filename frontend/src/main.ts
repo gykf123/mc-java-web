@@ -30,10 +30,34 @@ window.addEventListener('keydown', (ev) => {
   const tag = (ev.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
   if (ev.code === 'Escape') {
-    // 暂停菜单开关：Esc 打开；菜单里再按 Esc 回到游戏（聊天框的 Esc 由 chatInput 自己处理）
+    // 背包界面优先关闭；其次暂停菜单开关；聊天框的 Esc 由 chatInput 自己处理
+    if (hud.isInventoryOpen) { hud.closeInventory(); return }
     if (!worldReady || hud.isChatOpen) return
     if (hud.isPauseOpen) resumeFromPause()
     else openPauseMenu()
+    return
+  }
+  if (ev.code === 'KeyE' && worldReady && !hud.isChatOpen && !hud.isPauseOpen) {
+    // E 键开合背包界面（打开/关闭都在这里统一处理，避免同一次按键被重复响应）
+    ev.preventDefault()
+    if (hud.isInventoryOpen) hud.closeInventory()
+    else openInventory()
+    return
+  }
+  if (hud.isInventoryOpen) {
+    // 背包界面打开时接管按键：数字键 1-9 与悬停槽交换；Q 丢弃
+    if (ev.code.startsWith('Digit')) {
+      const n = Number(ev.code.slice(5))
+      const slot = hud.hoveredSlot
+      if (slot !== null && n >= 1 && n <= 9) { ev.preventDefault(); client?.send({ type: 'click_slot', slot, button: n - 1, mode: 2 }) }
+      return
+    }
+    if (ev.code === 'KeyQ') {
+      ev.preventDefault()
+      const slot = hud.hoveredSlot
+      client?.send({ type: 'click_slot', slot: slot ?? -999, button: ev.ctrlKey ? 1 : 0, mode: 4 })
+      return
+    }
     return
   }
   if (ev.code === 'KeyM') {
@@ -41,7 +65,7 @@ window.addEventListener('keydown', (ev) => {
     if (hud.isPauseOpen) hud.setSoundLabel(muted)
     hud.toast(muted ? '已静音（M 恢复）' : '已开启音效', 1200)
   }
-}, { passive: true })
+})
 
 /** 本地体素缓存：区块坐标 -> 16*128*16 的方块 id */
 const voxels = new Map<string, Uint8Array>()
@@ -398,7 +422,7 @@ function setupControls(): Controls {
     },
     onLockChange: (locked) => {
       if (!worldReady) return
-      hud.setLockHint(!locked && !hud.isChatOpen && !hud.isPauseOpen && !c.isTouchMode)
+      hud.setLockHint(!locked && !hud.isChatOpen && !hud.isPauseOpen && !hud.isInventoryOpen && !c.isTouchMode)
     },
     onTargetChange: (hit: RayHit | null) => {
       renderer.setHighlight(hit ? hit.x : null, hit?.y ?? 0, hit?.z ?? 0)
@@ -412,7 +436,7 @@ function setupControls(): Controls {
       }
       renderer.setCrack(hit.x, hit.y, hit.z, progress)
     },
-    canLock: () => worldReady && !hud.isChatOpen && !hud.isPauseOpen,
+    canLock: () => worldReady && !hud.isChatOpen && !hud.isPauseOpen && !hud.isInventoryOpen,
   })
   controls = c
   return c
@@ -453,6 +477,26 @@ function resumeFromPause(): void {
   controls?.lock()
   window.setTimeout(() => {
     if (!worldReady || hud.isPauseOpen || hud.isChatOpen || controls?.isTouchMode) return
+    hud.setLockHint(!document.pointerLockElement)
+  }, 300)
+}
+
+/** 打开背包界面（E 键 / 触屏「背包」按钮）：冻结输入与本地物理、释放指针锁定 */
+function openInventory(): void {
+  if (!worldReady || hud.isInventoryOpen || hud.isChatOpen || hud.isPauseOpen) return
+  controls?.setPaused(true)
+  touch?.reset()
+  hud.openInventory()
+}
+
+/** 关闭背包界面后的恢复：恢复输入；PC 重新请求指针锁定 */
+function resumeFromInventory(): void {
+  if (!worldReady) return
+  controls?.setPaused(false)
+  if (controls?.isTouchMode) return
+  controls?.lock()
+  window.setTimeout(() => {
+    if (!worldReady || hud.isPauseOpen || hud.isChatOpen || hud.isInventoryOpen || controls?.isTouchMode) return
     hud.setLockHint(!document.pointerLockElement)
   }, 300)
 }
@@ -546,6 +590,11 @@ hud.setCallbacks({
     // 触屏/鼠标点按快捷栏：与键盘数字键、滚轮走同一路径
     controls?.selectHotbar(index)
   },
+  onSlotClick: (slot, button, mode) => {
+    if (!client?.send({ type: 'click_slot', slot, button, mode })) hud.toast('网关未连接，背包操作未发送')
+  },
+  onInventoryClose: () => resumeFromInventory(),
+  onOpenInventory: () => openInventory(),
   onResume: () => resumeFromPause(),
   onDisconnect: () => disconnectToMenu(),
   onToggleSound: () => {
@@ -574,7 +623,7 @@ if (isTouchDevice()) {
   touch = new TouchControls({
     container: document.body,
     controls: ctrl,
-    isActive: () => worldReady && !hud.isChatOpen && !hud.isPauseOpen,
+    isActive: () => worldReady && !hud.isChatOpen && !hud.isPauseOpen && !hud.isInventoryOpen,
     onPause: () => openPauseMenu(),
     onOpenChat: () => {
       if (!worldReady) return
@@ -726,6 +775,11 @@ let lastHeldId: number | null = null
   setExperience: (bar: number, level: number) => hud.setExperience(bar, level),
   /** 供 E2E 在无指针锁定的无头环境里复现“瞄准→破坏/放置”流程 */
   breakBlock: () => controls?.breakBlock(),
+  /** 背包界面（E 键）开关与点击，供 E2E 断言 */
+  openInventory: () => openInventory(),
+  closeInventory: () => hud.closeInventory(),
+  get inventoryOpen() { return hud.isInventoryOpen },
+  clickSlot: (slot: number, button: number, mode: number) => client?.send({ type: 'click_slot', slot, button, mode }),
   placeBlock: () => controls?.placeBlock(),
   get locked() { return controls?.isLocked ?? false },
   get target() { return controls?.target ?? null },

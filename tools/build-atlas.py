@@ -6,7 +6,7 @@
       资源路径 assets/minecraft/textures/block/*.png
 说明：图集直接取游戏原版方块贴图（草顶 / 树叶 / 水为原版灰度 tint 贴图，
       按游戏内默认 biome 色乘算，渲染观感与原版一致）。不使用任何第三方材质包。
-      产物 frontend/public/textures/atlas.png（256x64，16 列 x 4 行，每格 16x16）。
+      产物 frontend/public/textures/atlas.png（256x176，16 列 x 11 行，每格 16x16，共 163 槽位）。
 
 用法：
     python3 tools/build-atlas.py                 # 下载官方 1.21.4 jar 到 .cache/texpack/ 并合成
@@ -42,10 +42,37 @@ ORDER = [
     "bookshelf", "crafting_table_top", "crafting_table_side", "furnace_top",
     "furnace_side", "smooth_stone", "cracked_stone_bricks", "chiseled_stone_bricks",
     "coarse_dirt", "glowstone", "netherrack", "blackstone",
-    "calcite", "white_wool",
+    "calcite", "white_wool", "spruce_log_side", "spruce_log_top",
+    "spruce_planks", "spruce_leaves", "birch_log_side", "birch_log_top",
+    "birch_planks", "birch_leaves", "jungle_log_side", "jungle_log_top",
+    "jungle_planks", "jungle_leaves", "acacia_log_side", "acacia_log_top",
+    "acacia_planks", "acacia_leaves", "dark_oak_log_side", "dark_oak_log_top",
+    "dark_oak_planks", "dark_oak_leaves", "cherry_log_side", "cherry_log_top",
+    "cherry_planks", "cherry_leaves", "red_sand", "red_sandstone",
+    "smooth_sandstone", "mud", "packed_mud", "basalt_side",
+    "basalt_top", "soul_sand", "soul_soil", "end_stone",
+    "purpur_block", "prismarine", "sea_lantern", "moss_block",
+    "dripstone_block", "quartz_block", "amethyst_block", "terracotta",
+    "packed_ice", "blue_ice", "nether_bricks", "red_nether_bricks",
+    "nether_wart_block", "hay_block_side", "hay_block_top", "pumpkin_side",
+    "pumpkin_top", "melon_side", "melon_top", "bone_block_side",
+    "bone_block_top", "barrel_side", "barrel_top", "smoker_front",
+    "smoker_side", "smoker_top", "blast_furnace_front", "blast_furnace_side",
+    "blast_furnace_top", "crying_obsidian", "black_wool", "blue_wool",
+    "brown_wool", "cyan_wool", "gray_wool", "green_wool",
+    "light_blue_wool", "light_gray_wool", "lime_wool", "magenta_wool",
+    "orange_wool", "pink_wool", "purple_wool", "red_wool",
+    "yellow_wool", "short_grass", "tall_grass", "fern",
+    "dead_bush", "dandelion", "poppy", "blue_orchid",
+    "allium", "azure_bluet", "red_tulip", "orange_tulip",
+    "white_tulip", "pink_tulip", "oxeye_daisy", "cornflower",
+    "lily_of_the_valley", "wither_rose", "torchflower", "sunflower",
+    "lilac", "rose_bush", "peony", "vine",
+    "cactus_side", "cactus_top", "bamboo", "sugar_cane",
+    "brown_mushroom", "red_mushroom", "torch", "crimson_fungus",
+    "warped_fungus", "seagrass", "pink_petals",
 ]
 
-# 槽位名 -> 官方客户端 jar 内的原版贴图文件名
 MAP = {
     "stone": "stone.png",
     "dirt": "dirt.png",
@@ -97,18 +124,140 @@ MAP = {
     "blackstone": "blackstone.png",
     "calcite": "calcite.png",
     "white_wool": "white_wool.png",
+    "spruce_log_side": "spruce_log.png",
+    "spruce_log_top": "spruce_log_top.png",
+    "spruce_planks": "spruce_planks.png",
+    "spruce_leaves": "spruce_leaves.png",
+    "birch_log_side": "birch_log.png",
+    "birch_log_top": "birch_log_top.png",
+    "birch_planks": "birch_planks.png",
+    "birch_leaves": "birch_leaves.png",
+    "jungle_log_side": "jungle_log.png",
+    "jungle_log_top": "jungle_log_top.png",
+    "jungle_planks": "jungle_planks.png",
+    "jungle_leaves": "jungle_leaves.png",
+    "acacia_log_side": "acacia_log.png",
+    "acacia_log_top": "acacia_log_top.png",
+    "acacia_planks": "acacia_planks.png",
+    "acacia_leaves": "acacia_leaves.png",
+    "dark_oak_log_side": "dark_oak_log.png",
+    "dark_oak_log_top": "dark_oak_log_top.png",
+    "dark_oak_planks": "dark_oak_planks.png",
+    "dark_oak_leaves": "dark_oak_leaves.png",
+    "cherry_log_side": "cherry_log.png",
+    "cherry_log_top": "cherry_log_top.png",
+    "cherry_planks": "cherry_planks.png",
+    "cherry_leaves": "cherry_leaves.png",
+    "red_sand": "red_sand.png",
+    "red_sandstone": "red_sandstone.png",
+    "smooth_sandstone": "sandstone_top.png",
+    "mud": "mud.png",
+    "packed_mud": "packed_mud.png",
+    "basalt_side": "basalt_side.png",
+    "basalt_top": "basalt_top.png",
+    "soul_sand": "soul_sand.png",
+    "soul_soil": "soul_soil.png",
+    "end_stone": "end_stone.png",
+    "purpur_block": "purpur_block.png",
+    "prismarine": "prismarine.png",
+    "sea_lantern": "sea_lantern.png",
+    "moss_block": "moss_block.png",
+    "dripstone_block": "dripstone_block.png",
+    "quartz_block": "quartz_block_side.png",
+    "amethyst_block": "amethyst_block.png",
+    "terracotta": "terracotta.png",
+    "packed_ice": "packed_ice.png",
+    "blue_ice": "blue_ice.png",
+    "nether_bricks": "nether_bricks.png",
+    "red_nether_bricks": "red_nether_bricks.png",
+    "nether_wart_block": "nether_wart_block.png",
+    "hay_block_side": "hay_block_side.png",
+    "hay_block_top": "hay_block_top.png",
+    "pumpkin_side": "pumpkin_side.png",
+    "pumpkin_top": "pumpkin_top.png",
+    "melon_side": "melon_side.png",
+    "melon_top": "melon_top.png",
+    "bone_block_side": "bone_block_side.png",
+    "bone_block_top": "bone_block_top.png",
+    "barrel_side": "barrel_side.png",
+    "barrel_top": "barrel_top.png",
+    "smoker_front": "smoker_front.png",
+    "smoker_side": "smoker_side.png",
+    "smoker_top": "smoker_top.png",
+    "blast_furnace_front": "blast_furnace_front.png",
+    "blast_furnace_side": "blast_furnace_side.png",
+    "blast_furnace_top": "blast_furnace_top.png",
+    "crying_obsidian": "crying_obsidian.png",
+    "black_wool": "black_wool.png",
+    "blue_wool": "blue_wool.png",
+    "brown_wool": "brown_wool.png",
+    "cyan_wool": "cyan_wool.png",
+    "gray_wool": "gray_wool.png",
+    "green_wool": "green_wool.png",
+    "light_blue_wool": "light_blue_wool.png",
+    "light_gray_wool": "light_gray_wool.png",
+    "lime_wool": "lime_wool.png",
+    "magenta_wool": "magenta_wool.png",
+    "orange_wool": "orange_wool.png",
+    "pink_wool": "pink_wool.png",
+    "purple_wool": "purple_wool.png",
+    "red_wool": "red_wool.png",
+    "yellow_wool": "yellow_wool.png",
+    "short_grass": "short_grass.png",
+    "tall_grass": "tall_grass_top.png",
+    "fern": "fern.png",
+    "dead_bush": "dead_bush.png",
+    "dandelion": "dandelion.png",
+    "poppy": "poppy.png",
+    "blue_orchid": "blue_orchid.png",
+    "allium": "allium.png",
+    "azure_bluet": "azure_bluet.png",
+    "red_tulip": "red_tulip.png",
+    "orange_tulip": "orange_tulip.png",
+    "white_tulip": "white_tulip.png",
+    "pink_tulip": "pink_tulip.png",
+    "oxeye_daisy": "oxeye_daisy.png",
+    "cornflower": "cornflower.png",
+    "lily_of_the_valley": "lily_of_the_valley.png",
+    "wither_rose": "wither_rose.png",
+    "torchflower": "torchflower.png",
+    "sunflower": "sunflower_front.png",
+    "lilac": "lilac_top.png",
+    "rose_bush": "rose_bush_top.png",
+    "peony": "peony_top.png",
+    "vine": "vine.png",
+    "cactus_side": "cactus_side.png",
+    "cactus_top": "cactus_top.png",
+    "bamboo": "bamboo_stalk.png",
+    "sugar_cane": "sugar_cane.png",
+    "brown_mushroom": "brown_mushroom.png",
+    "red_mushroom": "red_mushroom.png",
+    "torch": "torch.png",
+    "crimson_fungus": "crimson_fungus.png",
+    "warped_fungus": "warped_fungus.png",
+    "seagrass": "seagrass.png",
+    "pink_petals": "pink_petals.png",
 }
-
 # 原版灰度 tint 贴图：按游戏内 biome 默认色乘算（保留 alpha）
 TINT = {
     "grass_top": (0.84, 1.24, 0.55),  # Plains 草色
     "leaves": (0.86, 1.36, 0.46),     # Oak 树叶色
     "water": (0.33, 0.66, 1.20),      # 原版水色
+    # 扩充：1.21.4 里这些贴图是灰度 tint 贴图，按游戏内默认颜色乘算
+    "short_grass": (0.84, 1.24, 0.55),
+    "tall_grass": (0.84, 1.24, 0.55),
+    "fern": (0.84, 1.24, 0.55),
+    "vine": (0.84, 1.24, 0.55),
+    "spruce_leaves": (0.62, 0.90, 0.62),
+    "birch_leaves": (0.72, 1.06, 0.52),
+    "jungle_leaves": (0.72, 1.18, 0.42),
+    "acacia_leaves": (0.86, 1.02, 0.42),
+    "dark_oak_leaves": (0.68, 1.02, 0.42),
 }
 
 TILE = 16
 COLS = 16
-ROWS = 4
+ROWS = 11
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CACHE = os.path.join(REPO_ROOT, ".cache", "texpack")
@@ -144,7 +293,7 @@ def get_jar(cache_dir):
 def build(jar_path, out_path):
     from PIL import Image
 
-    assert len(ORDER) == 50
+    assert len(ORDER) == 163
     with zipfile.ZipFile(jar_path) as z:
         atlas = Image.new("RGBA", (COLS * TILE, ROWS * TILE), (0, 0, 0, 0))
         for i, name in enumerate(ORDER):

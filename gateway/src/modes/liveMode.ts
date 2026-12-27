@@ -6,16 +6,19 @@ import type { Client } from 'minecraft-protocol'
 import { SEA_LEVEL, CHUNK_SIZE, WORLD_HEIGHT, BLOCK_NAMES } from '../world/blocks.js'
 import { rleEncode, u8ToBase64 } from '../world/world.js'
 import { blocksToVoxels, chunkBiomes, type ChunkLike } from '../world/liveChunk.js'
-import { createItemCodec, type ItemCodec, type ItemStack } from '../world/items.js'
+import { createItemCodec, type ItemCodec } from '../world/items.js'
+import { normalizeSelectedSlot } from '../world/hotbar.js'
 import {
-  containerSlotToHotbar,
-  emptyHotbar,
-  hotbarFromContainerItems,
-  normalizeSelectedSlot,
-  playerSlotToHotbar,
-  setHotbarSlot,
-  toInventorySlots,
-} from '../world/hotbar.js'
+  applyClick,
+  EMPTY_SLOT,
+  normalizeSlots,
+  OUTSIDE,
+  playerInventoryIndexToContainerSlot,
+  slotCount,
+  WINDOW_SLOTS,
+  wireSlot,
+  type RawSlot,
+} from '../world/inventory.js'
 import type { ClientMessage, PlayerState, RemotePlayer, ServerMessage, InventorySlot } from '../protocol/messages.js'
 import { parseSkinUrl, type GameProfileProperty } from '../protocol/skin.js'
 import type { SessionSink } from './offlineMode.js'
@@ -50,8 +53,12 @@ interface LiveSession {
   /** 会话已彻底关闭，不再重连 */
   closed: boolean
   timer: NodeJS.Timeout | null
-  /** 快捷栏 9 格：完全来自服务器下发的背包数据，空槽为 null */
-  hotbar: (ItemStack | null)[]
+  /** 玩家背包 windowId=0 的原始槽位（46 槽，保持上游原始 Slot 结构，供 window_click 预测与回写） */
+  rawSlots: RawSlot[]
+  /** 光标手持物品（原始 Slot） */
+  rawCursor: RawSlot
+  /** 容器状态号（window_items / set_slot 下发），window_click 需原样带回 */
+  stateId: number
   /** 服务器当前选中的快捷栏槽 0-8 */
   selectedSlot: number
 }
@@ -116,7 +123,7 @@ export class LiveMode {
       known: new Set(), queue: [], draining: false,
       lastMoveAt: 0, lastChatAt: 0,
       ready: false, retriesLeft: this.opts.maxRetries ?? 4, closed: false, timer: null,
-      hotbar: emptyHotbar(), selectedSlot: 0,
+      rawSlots: new Array<RawSlot>(WINDOW_SLOTS).fill(null), rawCursor: null, stateId: 0, selectedSlot: 0,
     }
     this.sessions.set(id, s)
     this.connect(s)
@@ -173,35 +180,51 @@ export class LiveMode {
         notice: LIVE_NOTICE,
       })
       s.sink.send({ type: 'players', players: [] })
-      // 登录成功后先声明「背包尚未同步」：9 格全空，前端据此显示空手，绝不使用任何本地默认物品
-      s.sink.send({ type: 'inventory', source: 'live', selected: s.selectedSlot, slots: this.slotsOf(s) })
+      // 登录成功后先声明「背包尚未同步」：全空，前端据此显示空手，绝不使用任何本地默认物品
+      this.sendInventory(s)
       s.retriesLeft = 0
     })
 
-    // 整个背包同步（window_items）：windowId=0 是玩家背包，容器槽 36..44 即快捷栏
-    client.on('window_items', (p: { windowId?: number; items?: unknown[] }) => {
+    // 整个背包同步（window_items）：windowId=0 是玩家背包，容器槽 0..45（含盔甲/主背包/快捷栏/副手）
+    client.on('window_items', (p: { windowId?: number; stateId?: number; items?: unknown[]; carriedItem?: unknown }) => {
       if (s.client !== client || s.closed) return
       if ((p.windowId ?? 0) !== 0) return
-      s.hotbar = hotbarFromContainerItems(p.items, (slot) => this.items.decode(slot as never))
+      if (typeof p.stateId === 'number') s.stateId = p.stateId
+      s.rawSlots = normalizeSlots(p.items)
+      s.rawCursor = slotCount(p.carriedItem as RawSlot) > 0 ? (p.carriedItem as RawSlot) : null
       this.sendInventory(s)
     })
 
-    // 单槽更新（set_slot）：只关心玩家背包里的快捷栏区间（容器槽 36..44）
-    client.on('set_slot', (p: { windowId?: number; slot?: number; item?: unknown }) => {
+    // 单槽更新（set_slot）：任意容器槽；windowId=-1 / slot=-1 表示光标手持（1.20.2~1.21.1 的约定）
+    client.on('set_slot', (p: { windowId?: number; stateId?: number; slot?: number; item?: unknown }) => {
       if (s.client !== client || s.closed) return
-      if ((p.windowId ?? 0) !== 0) return
-      const index = containerSlotToHotbar(p.slot ?? -1)
-      if (index === null) return
-      setHotbarSlot(s.hotbar, index, this.items.decode(p.item as never))
+      if (typeof p.stateId === 'number') s.stateId = p.stateId
+      if ((p.windowId ?? 0) !== 0) {
+        if (p.windowId === -1 || p.slot === -1) {
+          s.rawCursor = slotCount(p.item as RawSlot) > 0 ? (p.item as RawSlot) : null
+          this.sendInventory(s)
+        }
+        return
+      }
+      const slot = p.slot ?? -1
+      if (!Number.isInteger(slot) || slot < 0 || slot >= WINDOW_SLOTS) return
+      s.rawSlots[slot] = slotCount(p.item as RawSlot) > 0 ? (p.item as RawSlot) : null
       this.sendInventory(s)
     })
 
-    // 玩家背包索引更新（set_player_inventory，1.21.2+ 单槽同步用）：0..8 即快捷栏
+    // 光标更新（set_cursor_item，1.21.2+ 单槽同步用）
+    client.on('set_cursor_item', (p: { contents?: unknown }) => {
+      if (s.client !== client || s.closed) return
+      s.rawCursor = slotCount(p.contents as RawSlot) > 0 ? (p.contents as RawSlot) : null
+      this.sendInventory(s)
+    })
+
+    // 玩家背包索引更新（set_player_inventory，1.21.2+ 单槽同步用）：映射回容器槽 0..45
     client.on('set_player_inventory', (p: { slotId?: number; contents?: unknown }) => {
       if (s.client !== client || s.closed) return
-      const index = playerSlotToHotbar(p.slotId ?? -1)
-      if (index === null) return
-      setHotbarSlot(s.hotbar, index, this.items.decode(p.contents as never))
+      const containerSlot = playerInventoryIndexToContainerSlot(p.slotId ?? -1)
+      if (containerSlot === null) return
+      s.rawSlots[containerSlot] = slotCount(p.contents as RawSlot) > 0 ? (p.contents as RawSlot) : null
       this.sendInventory(s)
     })
 
@@ -463,6 +486,30 @@ export class LiveMode {
         this.sendInventory(s)
         break
       }
+      case 'click_slot': {
+        // 背包点击：先在本地按原版规则预测结果（changedSlots + 光标），随 window_click 一起发上游；
+        // 先推给前端保证手感，上游回包（set_slot / window_items）会以服务端为准覆盖。
+        const res = applyClick(s.rawSlots, s.rawCursor, { slot: msg.slot, button: msg.button, mode: msg.mode }, (id) => this.items.maxStack(id))
+        if (!res.changed) break
+        s.rawSlots = res.slots
+        s.rawCursor = res.cursor
+        try {
+          s.client.write('window_click', {
+            windowId: 0,
+            stateId: s.stateId,
+            slot: msg.slot === OUTSIDE ? OUTSIDE : msg.slot,
+            mouseButton: msg.button,
+            mode: msg.mode,
+            changedSlots: res.changedSlots.map((c) => ({ location: c.location, item: wireSlot(c.item) ?? EMPTY_SLOT })),
+            cursorItem: wireSlot(res.cursor) ?? EMPTY_SLOT,
+          })
+        } catch (err) {
+          s.sink.send({ type: 'error', code: 'click_failed', message: `背包操作未发送：${(err as Error).message}` })
+          break
+        }
+        this.sendInventory(s)
+        break
+      }
       case 'chunk_request': {
         // 真实服务器模式的区块由上游推送，网关只做转换转发；
         // 无法向 MC 服务端按需索要单个区块，因此只提示而不伪造数据。
@@ -476,13 +523,24 @@ export class LiveMode {
     }
   }
 
-  /** 把会话的快捷栏拼成下发给前端的 slots 数组（空槽为 null） */
-  private slotsOf(s: LiveSession): InventorySlot[] {
-    return toInventorySlots(s.hotbar)
+  /** 把会话的背包原始槽位解码成下发给前端的 InventorySlot */
+  private decodeSlot(slot: RawSlot): InventorySlot {
+    return this.items.decode(slot as never)
   }
 
   private sendInventory(s: LiveSession): void {
-    s.sink.send({ type: 'inventory', source: 'live', selected: s.selectedSlot, slots: this.slotsOf(s) })
+    const slots = (from: number, count: number): InventorySlot[] =>
+      Array.from({ length: count }, (_, i) => this.decodeSlot(s.rawSlots[from + i]))
+    s.sink.send({
+      type: 'inventory',
+      source: 'live',
+      selected: s.selectedSlot,
+      slots: slots(36, 9), // 快捷栏 36-44
+      main: slots(9, 27), // 主背包 9-35
+      armor: slots(5, 4), // 盔甲 5-8
+      offhand: this.decodeSlot(s.rawSlots[45]),
+      cursor: this.decodeSlot(s.rawCursor),
+    })
   }
 
   /**

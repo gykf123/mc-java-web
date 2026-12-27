@@ -46,7 +46,7 @@
 | 触屏设备像素比 / 视距降级 | ✅ | `renderer.ts`（触屏 dpr 上限 1.25，`?dpr=` 可覆盖）、`hud.ts`（触屏视距默认 2）；iPad 真机 FPS 待用户实测 |
 | 图集 + NearestFilter + 关闭 mipmap | ✅ | `frontend/tests/uv.test.ts`；`atlas.ts` |
 | 原版 16x16 官方贴图 atlas（非程序化色块） | ✅ | `frontend/public/textures/atlas.png`（256x64，16 列 × 4 行，50 槽位，22988 字节）逐格取自 Minecraft Java Edition 1.21.4 官方客户端原版贴图；灰度 tint 贴图按原版 biome 默认色乘算（见 `CREDITS.txt`）；`frontend/tests/atlasPack.test.ts` 6 项通过（尺寸 / 槽位 / 透明通道 / 新瓦片颜色语义）；`tools/build-atlas.py --jar <官方jar>` 可离线复现；`dist/textures/atlas.png` 随构建复制 |
-| 方块种类覆盖（47 种调色板 id 0..46） | ✅ | `gateway/src/world/blocks.ts` + `liveChunk.ts` 新增 16 种（青金石/红石/绿宝石矿、红砖块、书架、工作台、熔炉、平滑石头、裂纹/雕纹石砖、粗泥、萤石、下界岩、黑石、方解石、白色羊毛）；`gateway/test/protocol.test.ts` 映射断言 + Xvfb 实机 4×4 展示墙截图验证渲染正常 |
+| 方块种类覆盖（143 种调色板 id 0..142） | ✅ | 网关 `gateway/src/world/liveChunk.ts` 三级映射（精确表 → 材质/形状规则 → 通配兜底）：7 种木材各配原木/木板/树叶、16 色羊毛（含地毯/混凝土近似）、红沙/红砂岩/玄武岩/末地石/紫珀/海晶石/石英/紫水晶/陶瓦/浮冰/蓝冰/下界砖块等石材，33 种植物改为十字交叉模型渲染（`mesher.ts` 双面几何）；楼梯/台阶/墙/栅栏/门/告示牌按材质映射到对应完整方块；图集 `atlas.png` 256x176 / 163 槽位取自官方 1.21.4 贴图（`atlasPack.test.ts` 7 项 + 实机展示墙截图验证） |
 | 卸载区块释放 GPU 资源 | ✅ | `Renderer.removeChunk()` 逐个 dispose；代码审查 |
 | WASD / 空格跳 / Shift 潜行 / Ctrl·R 疾跑 | ✅ | `frontend/tests/controls.test.ts`（13 项）+ E2E |
 | 鼠标锁定 + 灵敏度 + 滚轮/数字键切栏 | ✅ | 同上 |
@@ -60,6 +60,7 @@
 | F3 调试面板 | ✅ | E2E；显示坐标 / 区块坐标 / 朝向 / biome / 目标方块 id 与名称；paper 模式 biome 来自插件解析的 `registry_data`（本地 Paper 1.20.4 实测 `minecraft:forest`） |
 | Tab 玩家列表 | ✅ | `hud.togglePlayerList()`；Tab 键已绑定（`preventDefault` 阻止浏览器焦点切换）；E2E `Tab 键切换玩家列表` 断言 hidden → false |
 | HUD：准星/血条/饥饿/快捷栏/手持物 | ✅ | `hud.ts` + `style.css`；**快捷栏完全由服务器背包协议驱动**（`window_items` / `set_slot` / `set_cursor_item`），服务器没给物品就显示空手；仅离线演示模式显示并标注「演示物品」 |
+| 背包界面（E 键） | ✅ | 网关跟踪 windowId=0 全部 46 槽原始 Slot + 光标 + stateId，新增 `gateway/src/world/inventory.ts` 预测点击（左/右键、Shift、数字键换槽、Q 丢弃、双击收集）并回传 `changedSlots`/`cursorItem`；协议新增 `click_slot` 与 `inventory.main/armor/offhand/cursor`；前端 `hud.ts` 背包面板 + 光标物品，E/Esc 开合、打开时冻结输入并释放指针锁定，触屏新增「背包」按钮；单测 `gateway/test/inventory.test.ts` 23 项 + 集成 4 项 + Xvfb 实机脚本验证拿取/放下/右键分半/开合；`e2e/smoke.mjs` 新增 4 项断言 |
 | 真实玩家皮肤 | ✅ | 网关解码 `player_info` 的 `textures` 属性 → `skinUrl`（`gateway/test/skin.test.ts` 4 项）；前端按 URL 加载 64×64 皮肤并套用标准 UV 分面映射，失败回退默认 Steve；真机用拦截皮肤验证：自定义皮肤玩家显示黄头/青身/红腿/蓝臂，未带皮肤的玩家保持 Steve |
 | 经验条 / 等级 | ✅ | 网关解析 1.21.4 `experience` 包 → 前端 HUD 快捷栏上方经验条 + 等级数字（仅服务器数据；离线模式 0 级空条）；真机截图验证 62% / 等级 12 渲染正确 |
 | 其他玩家实体 + 名牌 | ✅ | 离线机器人；live 模式解析 `player_info`/`spawn_entity`（1.21.4 实体类型 varint → 类型名）；真人玩家套用官方默认 Steve 皮肤（`tests/skin.test.ts`），生物按体型渲染人形/四足/鸡/蜘蛛/苦力怕/通用盒子 + 中文名牌，四肢随移动摆动（`tests/mobs.test.ts`） |
@@ -84,14 +85,15 @@
 | 项 | 状态 | 原因 / 后续 |
 |---|---|---|
 | 正版 Microsoft 登录 | ❌ | 高难度可选项，需在网关侧实现 device-code 流程与 token 管理；本轮未做。离线模式已满足必须项 |
-| 自动断线重连（指数退避） | ❌ | 当前只有手动「重新连接」。后续在 `client.ts` 加重连状态机 |
+| 自动断线重连（指数退避） | ✅ | `frontend/src/net/client.ts` 已实现（最多 8 次、800ms 起指数退避至 10s，`reconnecting` 状态提示），另保留手动「重新连接」按钮 |
 | Tab 键绑定玩家列表 | ✅ | 已绑定，见 2.2 |
-| 平滑光照 / 阴影 / AO | 🟡 | 已实现**顶点 AO**（4 档亮度 + 对角线翻转，`mesher.ts: computeAO`）；未实现原版 27 邻域天空光/方块光传播（无光照等级、无洞穴变暗、无火把光）。见 `docs/REPLICATION.md` |
-| 日月 / 昼夜循环 / 云 | ❌ | 天空为静态渐变球 |
-| 第一人称手臂 / 挥动动画 / 粒子 | ❌ | 未实现；`held` 仅显示快捷栏物品图标（破坏裂纹已实现，见 2.2） |
-| 音效 | ❌ | 仓库零二进制资源约束下未引入音频 |
-| 内置 Minecraft 像素字体 | ❌ | 使用本地字体 fallback（`--font-pixel`），非官方字体文件 |
+| 平滑光照 / 阴影 / AO | ✅ | 顶点 AO + 天光传播/平滑光照（`render/lighting.ts`，7 项单测）+ 太阳阴影深度 pass（`render/shadow.ts`，5 项单测）；未实现原版方块光等级与火把动态光 |
+| 日月 / 昼夜循环 / 云 | ✅ | 服务器 `update_time` 驱动昼夜与日月（`render/daylight.ts`）、2D 像素云层（`render/clouds.ts`） |
+| 第一人称手臂 / 挥动动画 / 粒子 | ✅ | `render/hand.ts` 第一人称手臂 + 手持方块 + 挥动；`render/particles.ts` 破坏碎屑/落地尘土/入水水花 |
+| 音效 | ✅ | 官方 1.21.4 原版音效 27 个（`public/sounds/*.ogg`，`tools/build-sounds.py` 可复现），Web Audio 按材质分类播放，`M` 静音 |
+| 内置 Minecraft 像素字体 | ✅ | 内置 Monocraft（SIL OFL 1.1）拉丁/符号子集（3.7KB woff2），中文回退系统字体；Mojangles 受版权保护不随仓库分发 |
 | 真实服务器多人同步验收 | ⏳ | 单人进服已验证；多玩家同屏同步需第二个真实客户端或第二会话，未测 |
+| 真实服务器背包点击验收 | ⏳ | 点击预测与 `window_click` 序列化已单测（1.20.4 / 1.21.4 协议往返），离线演示背包实机验证通过；真实服务器上的背包交互待 VPS 链路恢复后实测 |
 | VPS 上 32 并发压测 | ⏳ | 需 VPS |
 
 ---

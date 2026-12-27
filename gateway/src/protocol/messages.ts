@@ -10,6 +10,8 @@ export type ClientMessage =
   | { type: 'chunk_request'; cx: number; cz: number }
   /** 切换快捷栏选中槽（0-8），网关转成 held_item_slot 发给上游 */
   | { type: 'select_slot'; index: number }
+  /** 背包界面点击：容器槽号（-999=窗口外）、按键（0 左/1 右，mode=2 时为快捷栏 0-8）、模式（0 普通/1 Shift/2 换槽/4 丢弃/6 收集） */
+  | { type: 'click_slot'; slot: number; button: number; mode: number }
   | { type: 'ping'; t: number }
 
 export type ParsedMessage = { ok: true; msg: ClientMessage } | { ok: false; error: string }
@@ -76,6 +78,13 @@ export function parseClientMessage(raw: unknown): ParsedMessage {
       if (!int(m.index) || m.index < 0 || m.index > 8) return { ok: false, error: 'bad_slot' }
       return { ok: true, msg: { type: 'select_slot', index: m.index } }
     }
+    case 'click_slot': {
+      // 槽号：容器槽 0..45，或 -999（窗口外丢弃）
+      if (!int(m.slot) || (m.slot !== -999 && (m.slot < 0 || m.slot > 45))) return { ok: false, error: 'bad_click_slot' }
+      if (!int(m.button) || m.button < 0 || m.button > 8) return { ok: false, error: 'bad_click_button' }
+      if (!int(m.mode) || m.mode < 0 || m.mode > 6) return { ok: false, error: 'bad_click_mode' }
+      return { ok: true, msg: { type: 'click_slot', slot: m.slot, button: m.button, mode: m.mode } }
+    }
     case 'ping': {
       if (!num(m.t)) return { ok: false, error: 'bad_ping' }
       return { ok: true, msg: { type: 'ping', t: m.t } }
@@ -100,8 +109,18 @@ export type ServerMessage =
   /** 服务器真实世界时间（tick，0..24000），驱动昼夜循环；离线演示模式由前端本地推进 */
   | { type: 'time'; dayTime: number }
   | { type: 'experience'; bar: number; level: number; total: number }
-  /** 快捷栏（真实背包 36-44 槽）。live: 完全来自服务器下发；demo: 演示物品，前端必须显式标注 */
-  | { type: 'inventory'; source: 'live' | 'demo'; selected: number; slots: InventorySlot[] }
+  /** 背包（windowId=0）：slots=快捷栏 36-44；main=主背包 9-35；armor=盔甲 5-8；offhand=副手 45；cursor=光标手持。
+   *  live: 完全来自服务器下发；demo: 演示物品，前端必须显式标注 */
+  | {
+      type: 'inventory'
+      source: 'live' | 'demo'
+      selected: number
+      slots: InventorySlot[]
+      main?: InventorySlot[]
+      armor?: InventorySlot[]
+      offhand?: InventorySlot
+      cursor?: InventorySlot
+    }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong'; t: number }
 

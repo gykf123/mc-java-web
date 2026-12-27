@@ -31,6 +31,8 @@ export type ClientMessage =
   | { type: 'viewport'; radius: number }
   | { type: 'chunk_request'; cx: number; cz: number }
   | { type: 'select_slot'; index: number }
+  /** 背包界面点击：容器槽号（-999=窗口外）、按键（0 左/1 右，mode=2 时为快捷栏 0-8）、模式（0 普通/1 Shift/2 换槽/4 丢弃/6 收集） */
+  | { type: 'click_slot'; slot: number; button: number; mode: number }
   | { type: 'ping'; t: number }
 
 /** 快捷栏槽：完全来自服务器背包数据（window_items / set_slot）；null = 空槽 */
@@ -75,7 +77,21 @@ export type ServerMessage =
   /** 服务器真实世界时间（tick，0..24000）；离线演示模式由前端本地推进 */
   | { type: 'time'; dayTime: number }
   | { type: 'experience'; bar: number; level: number; total: number }
-  | { type: 'inventory'; source: 'live' | 'demo'; selected: number; slots: (ItemStackInfo | null)[] }
+  | {
+      type: 'inventory'
+      source: 'live' | 'demo'
+      selected: number
+      /** 快捷栏 9 格（容器槽 36-44） */
+      slots: (ItemStackInfo | null)[]
+      /** 主背包 27 格（容器槽 9-35） */
+      main?: (ItemStackInfo | null)[]
+      /** 盔甲 4 格（容器槽 5-8） */
+      armor?: (ItemStackInfo | null)[]
+      /** 副手（容器槽 45） */
+      offhand?: ItemStackInfo | null
+      /** 光标手持物品 */
+      cursor?: ItemStackInfo | null
+    }
   | { type: 'error'; code: string; message: string }
   | { type: 'pong'; t: number }
 

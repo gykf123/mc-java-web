@@ -66,8 +66,8 @@ export function computeSkyLight(getBlock: BlockSampler, baseX: number, baseZ: nu
             cur = 0
             continue
           }
-          // 透明方块（水 / 树叶 / 玻璃）：每格衰减 1
-          cur = Math.max(0, cur - 1)
+          // 植物（十字模型）几乎不挡光；水 / 树叶 / 玻璃每格衰减 1
+          if (!def.cross) cur = Math.max(0, cur - 1)
         }
         light[p] = cur
       }
