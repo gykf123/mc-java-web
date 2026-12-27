@@ -20,10 +20,14 @@
 - **生物模型与皮肤**：live 模式解析 1.21.4 `spawn_entity` 与实体移动包，按实体类型渲染人形 / 四足 / 鸡 / 蜘蛛 / 苦力怕 / 通用盒子并显示中文名牌，四肢随移动摆动；真人玩家套用官方默认 Steve 皮肤（64×64 标准 UV，加载失败回退纯色）。
 - **F3 调试面板**：显示坐标 / 区块坐标 / 朝向 / 当前 biome / 目标方块 id 与名称，方便核对客户端渲染与服务器实际地形是否一致（live 与 paper 两种模式的 biome 都来自服务器真实数据）。
 - **贴近原版的操作**：WASD / 空格跳 / Shift 潜行 / 鼠标锁定 / 滚轮切物品栏；HUD 含准星、血条、饥饿、快捷栏、手持物。
+- **背包界面（E 键）**：半透明遮罩 + 原版风格面板，展示盔甲 4 格 / 副手 / 主背包 27 格 / 快捷栏 9 格与光标手持物品；
+  左键拿起放下与合并、右键分半/放一个、Shift+左键快速移动、数字键 1-9 换槽、Q 丢弃、双击收集；
+  点击经网关翻译成 `window_click`（带 `stateId` + 预测的 `changedSlots` / `cursorItem`）发给服务端，
+  真实服务器与离线演示模式共用同一套预测逻辑（`gateway/src/world/inventory.ts`）。
 - **挖掘有进度与裂纹**：按住左键按方块硬度累积进度（石头 1.5s、黑曜石 50s、基岩不可破坏），播放 10 级破坏裂纹，满格才真正破坏。
-- **触屏可玩（iPad / 平板）**：`pointer: coarse` 自动启用（或 URL 加 `?touch=1` 强制）：左侧虚拟摇杆移动、右侧滑动转视角、点按挖掘 / 长按放置、跳 / 潜 / 聊按钮、点选快捷栏。
+- **触屏可玩（iPad / 平板）**：`pointer: coarse` 自动启用（或 URL 加 `?touch=1` 强制）：左侧虚拟摇杆移动、右侧滑动转视角、点按挖掘 / 长按放置、跳 / 潜 / 聊 / 背包按钮、点选快捷栏。
 - **为移动设备调过的性能**：网格重建请求去重合并 + 8ms 时间预算分批（初始 49 区块的 245 次网格化降到 77 次）；触屏设备像素比上限 1.25、默认视距 2（可用 `?dpr=` 覆盖）。
-- **快捷栏来自服务器真实背包**：物品栏完全由服务端 `window_items` / `set_slot` 等协议包驱动，服务器没给物品就显示空手；只有离线演示模式才显示并标注「演示物品」。
+- **快捷栏与背包来自服务器真实背包**：快捷栏与背包（主背包 / 盔甲 / 副手 / 光标）完全由服务端 `window_items` / `set_slot` / `set_cursor_item` / `set_player_inventory` 等协议包驱动，服务器没给物品就显示空手；只有离线演示模式才显示并标注「演示物品」。
 - **两种后端形态**：VPS 上的 Node 协议网关（任意 MC 服务器），或 Paper 插件中继（jar 丢进 `plugins/` 即完成）。
 - **离线演示模式**：没有 VPS 也能在 5 分钟内跑起来，页面显著标注「非真实服务器连接」。
 - **安全默认**：Origin 严格白名单（禁止 `*`）、令牌桶限速、会话上限、单帧上限；Paper 插件默认只读。
@@ -272,18 +276,18 @@ A：先跑 `bash scripts/probe-outbound.sh` 探测出站 TCP；若商家封端�
 **Q：渲染出来的地形 / 方块和服务器实际不一致？**
 A：按 F3 看坐标、区块坐标与 biome，再用 `node gateway/scripts/verify-chunk-decode.mjs` 抽查同一位置的真实方块 id。
 若 id 对得上但外观不同，多半是该方块名未覆盖被降级为石头（见[方块覆盖与降级策略](#方块覆盖与降级策略)）；
-植物类方块目前不渲染，属于已知限制。
+花 / 草 / 火把等植物已用十字交叉模型渲染，农作物与洞穴藤蔓类仍映射为空气。
 
 ---
 
 ## 测试
 
 ```bash
-cd frontend && npx vitest run && npx tsc --noEmit   # 75 项单测 + 类型检查
-cd frontend && npm run e2e                          # Playwright 端到端 19 项（键鼠）
+cd frontend && npx vitest run && npx tsc --noEmit   # 120 项单测 + 类型检查
+cd frontend && npm run e2e                          # Playwright 端到端（键鼠，含背包界面）
 cd frontend && npm run e2e:touch                    # 触屏端到端 15 项（CDP 真实 touch 事件）
 cd frontend && npm run bench                        # 1080p 性能基准
-cd gateway  && npm test                             # 63 项（含集成测试）
+cd gateway  && npm test                             # 107 项（含集成测试与背包点击预测）
 mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 ```
 
@@ -291,9 +295,9 @@ mvn -s tools/maven-settings.xml -f paper-plugin/pom.xml package  # 插件构建
 
 | 测试 | 结果 |
 |---|---|
-| 前端单测 | 75/75 通过（9 文件） |
+| 前端单测 | 120/120 通过（18 文件） |
 | 前端类型检查 | exit 0 |
-| 网关单测 + 集成 | 63/63 通过（5 文件） |
+| 网关单测 + 集成 | 107/107 通过（8 文件） |
 | E2E | 19/19 通过（首屏 446ms / 49 区块 / W 前进 2.6 格 / 按住挖掘显示裂纹 / 挖掘放置 / 聊天回环 / F3 / Tab 玩家列表 / 零异常） |
 | 触屏 E2E | 15/15 通过（`?touch=1` + CDP touch：摇杆前进 2.86 格 / 滑动转视角 25° / 点按挖掘 / 长按放置 / 跳跃 / 聊天按钮 / 零异常） |
 | 性能基准 | 1080p 首屏 314ms、38.3 FPS、59 draw calls、JS 堆峰值 23.7MB、网关 RSS 99.3MB（SwiftShader 软光栅 + 本机 load 3.6，波动大，仅作下限参考） |
@@ -350,12 +354,12 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 
 ## 贴图来源与许可
 
-前端方块图集 `frontend/public/textures/atlas.png`（256x64，16 列 x 4 行，每格 16x16，共 50 槽位）
+前端方块图集 `frontend/public/textures/atlas.png`（256x176，16 列 x 11 行，每格 16x16，共 163 槽位）
 直接取自 **Minecraft Java Edition 1.21.4 官方客户端** `assets/minecraft/textures/block/*.png`，
 为 Mojang Studios / Microsoft 的原版美术资产；不使用任何第三方材质包。
 
-- 50 个槽位逐一对应原版同名方块贴图（映射见 `tools/build-atlas.py` 的 `MAP` 与 `CREDITS.txt`）。
-- `grass_top` / `leaves` / `water` 在原版中是灰度 tint 贴图，合成时按游戏内默认 biome 色乘算，保持原版绿色草地 / 树叶与蓝色水面；`water` / `lava` 动画条取第 1 帧。
+- 163 个槽位逐一对应原版同名方块贴图（映射见 `tools/build-atlas.py` 的 `MAP` 与 `CREDITS.txt`）。
+- `grass_top` / 各种 `*_leaves` / `short_grass` / `tall_grass` / `fern` / `vine` / `water` 在原版中是灰度 tint 贴图，合成时按游戏内默认 biome 色乘算；`water` / `lava` / `seagrass` 等动画条取第 1 帧。
 - 图集可复现：`python3 tools/build-atlas.py`（需 Python 3 + Pillow；默认下载官方 1.21.4 客户端 jar 并校验 SHA-1，缓存到 `.cache/texpack/`；`--jar <路径>` 复用本地官方客户端 jar 离线生成）。
 - 图集槽位顺序必须与 `frontend/src/world/blocks.ts` 的 `TILE_NAMES` 一致，`frontend/tests/atlasPack.test.ts` 会校验图集尺寸、槽位数量与透明通道。
 - 音效 `frontend/public/sounds/*.ogg`（27 个，约 212KB）同源取自官方资产索引 19，按 `sounds.json` 事件映射挑选，由 `tools/build-sounds.py` 复现生成；按 `M` 静音。
@@ -369,17 +373,27 @@ CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER
 
 ## 方块覆盖与降级策略
 
-网关把服务端区块调色板里的方块名映射到前端渲染 id（`gateway/src/world/liveChunk.ts` 的 `NAME_TO_ID`），
-目前覆盖 47 种方块（id 0..46）：空气、石头、泥土、草方块、沙子、水、原木、树叶、木板、玻璃、圆石、基岩、
-砂砾、煤矿石、铁矿石、雪、深板岩、凝灰岩、闪长岩、安山岩、花岗岩、铜矿石、熔岩、砂岩、粘土、
-苔石、石砖、冰、黑曜石、金矿石、钻石矿石、青金石矿石、红石矿石、绿宝石矿石、红砖块、书架、工作台、
-熔炉、平滑石头、裂纹石砖、雕纹石砖、粗泥、萤石、下界岩、黑石、方解石、白色羊毛。
+网关把服务端区块调色板里的方块名映射到前端渲染 id（`gateway/src/world/liveChunk.ts`），
+目前覆盖 **143 种方块（id 0..142）**，分三级映射：精确表 → 材质/形状规则 → 通配兜底。
 
-- **未覆盖的方块名不会报错**，而是降级为石头（id 1）渲染，并在网关日志里计数；
-  此前实测真实 1.21.4 服务器 9 个区块 884736 个方块中唯一的降级项 `lapis_ore`（80 个）现已覆盖。
-- 其他颜色的羊毛（`*_wool`）暂映射为白色羊毛；深层矿石（`deepslate_*_ore`）映射到对应的矿石调色板项。
-- 植物 / 草 / 花 / 火把 / 铁轨 / 红石等非完整方块目前映射为空气（不渲染），
-  栅栏 / 门 / 告示牌 / 墙 / 楼梯 / 台阶映射为木板，`magma_block` → 熔岩，`bubble_column` → 水。
+- **地形 / 石材**：石头、花岗岩、闪长岩、安山岩、深板岩、凝灰岩、方解石、滴水石、玄武岩、黑石、末地石、
+  紫珀块、海晶石、海晶灯、苔藓块、泥巴、泥砖、陶瓦、浮冰、蓝冰、下界岩、下界砖块、红色下界砖块、下界疣块、
+  灵魂沙 / 灵魂土、红沙 / 红砂岩、平滑砂岩、石英块、紫水晶块、雪、冰、黏土、砂砾等。
+- **矿石**：煤 / 铁 / 铜 / 金 / 钻石 / 青金石 / 红石 / 绿宝石（含 `deepslate_*_ore` 深层变种）、下界金矿、下界石英矿、远古残骸。
+- **木材（7 种）**：橡木 / 云杉 / 白桦 / 丛林 / 金合欢 / 深色橡木 / 樱花，各有原木、木板、树叶独立贴图；
+  `stripped_*`、`*_wood`、`*_hyphae` 归到对应原木，红树 / 苍白橡木 / 绯红 / 诡异等未收录木材回退橡木。
+- **建筑与功能方块**：工作台、熔炉、烟熏炉、高炉、书架、木桶、干草块、南瓜、西瓜、骨块、萤石、红砖块、
+  石砖（含裂纹 / 雕纹 / 苔石砖）、平滑石头、玻璃、黑曜石 / 哭泣的黑曜石、基岩、刷怪笼外的常见装饰方块等。
+- **16 色羊毛**（46、95..109）：`*_wool` / `*_carpet` / `*_concrete` / `*_concrete_powder` 按颜色映射到同色羊毛；
+  `*_stained_glass` → 玻璃，`*_terracotta` → 陶瓦（近似）。
+- **植物（十字交叉模型，id 110..142）**：矮草 / 高草 / 蕨 / 枯灌木 / 蒲公英 / 虞美人 / 兰花 / 绒球葱 / 蓝花美耳草 /
+  4 色郁金香 / 滨菊 / 矢车菊 / 铃兰 / 凋零玫瑰 / 火把花 / 向日葵 / 丁香 / 玫瑰丛 / 牡丹 / 藤蔓 / 竹子 / 甘蔗 /
+  蘑菇 / 火把 / 绯红菌 / 诡异菌 / 海草 / 粉红色花簇，仙人掌为完整方块贴图。
+- **形状近似**：楼梯 / 台阶 / 墙 / 栅栏 / 栅栏门 / 门 / 活板门 / 告示牌按材质映射到对应完整方块
+  （如 `spruce_stairs` → 云杉木板、`stone_brick_stairs` → 石砖、`quartz_slab` → 石英块），不再一律木板。
+- **仍映射为空气**：空气 / 洞穴空气、蜘蛛网，以及没有对应贴图的农作物与藤蔓类（小麦、胡萝卜、马铃薯、甜菜根、
+  瓜茎、下界疣、甜浆果丛、洞穴藤蔓、睡莲、海带等）。
+- **未覆盖的方块名不会报错**，降级为石头（id 1）渲染，避免出现「空气墙」影响碰撞判断。
 - 核对方法：`node gateway/scripts/verify-chunk-decode.mjs <host> <port> <version> <username>`
   会连真实服务器、解码区块、打印 biome 与抽查列的真实方块 id；游戏内按 F3 可对照坐标 / 区块 / biome。
 

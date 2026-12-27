@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 import { resolve } from 'node:path'
 import { ATLAS_COLS, ATLAS_ROWS, ATLAS_TILE_PX, tileIndex } from '../src/textures/uv'
-import { TILE_NAMES, type TileName } from '../src/world/blocks'
+import { BLOCKS, TILE_NAMES, type TileName } from '../src/world/blocks'
 
 const TEX_DIR = resolve(__dirname, '../public/textures')
 const PNG = readFileSync(resolve(TEX_DIR, 'atlas.png'))
@@ -87,7 +87,7 @@ function tileAvg(img: Decoded, name: TileName): { r: number; g: number; b: numbe
 }
 
 describe('官方原版方块贴图 atlas.png', () => {
-  it('尺寸与图集布局一致（16 列 × 4 行 × 16px）', () => {
+  it('尺寸与图集布局一致（16 列 × 11 行 × 16px）', () => {
     expect(PNG.subarray(1, 4).toString('ascii')).toBe('PNG')
     expect(PNG.readUInt32BE(16)).toBe(ATLAS_COLS * ATLAS_TILE_PX)
     expect(PNG.readUInt32BE(20)).toBe(ATLAS_ROWS * ATLAS_TILE_PX)
@@ -103,11 +103,16 @@ describe('官方原版方块贴图 atlas.png', () => {
 
   it('每个瓦片都有不透明像素（无空瓦片/错位）', () => {
     const img = decodePng(PNG)
+    // 十字模型植物（花/草/火把等）在原版贴图里本来就是稀疏像素，阈值单独放宽
+    const crossTiles = new Set<string>()
+    for (const def of BLOCKS.values()) {
+      if (def.cross) { crossTiles.add(def.top); crossTiles.add(def.side); crossTiles.add(def.bottom) }
+    }
     for (const name of TILE_NAMES) {
       const avg = tileAvg(img, name)
       // glass 中心本来就是透明玻璃（只有边框/高光不透明），阈值单独放宽；
       // 其余瓦片（含带透明孔洞的 leaves）主体应不透明
-      const minRatio = name === 'glass' ? 0.25 : 0.5
+      const minRatio = name === 'glass' ? 0.25 : crossTiles.has(name) ? 0.05 : 0.5
       expect(avg.opaque, `${name} 瓦片为空`).toBeGreaterThan(ATLAS_TILE_PX * ATLAS_TILE_PX * minRatio)
     }
   })
@@ -195,6 +200,44 @@ describe('官方原版方块贴图 atlas.png', () => {
     expect(wool.r).toBeGreaterThan(200)
     expect(wool.g).toBeGreaterThan(200)
     expect(wool.b).toBeGreaterThan(200)
+  })
+
+  it('扩充瓦片（第 5 行起）颜色特征与方块语义吻合', () => {
+    const img = decodePng(PNG)
+    const redWool = tileAvg(img, 'red_wool')
+    const blackWool = tileAvg(img, 'black_wool')
+    const blueWool = tileAvg(img, 'blue_wool')
+    const cherryPlanks = tileAvg(img, 'cherry_planks')
+    const oakPlanks = tileAvg(img, 'planks')
+    const spruceLog = tileAvg(img, 'spruce_log_side')
+    const shortGrass = tileAvg(img, 'short_grass')
+    const poppy = tileAvg(img, 'poppy')
+    const dandelion = tileAvg(img, 'dandelion')
+    const redSand = tileAvg(img, 'red_sand')
+    const quartz = tileAvg(img, 'quartz_block')
+    const netherBricks = tileAvg(img, 'nether_bricks')
+
+    // 羊毛颜色语义
+    expect(redWool.r).toBeGreaterThan(redWool.g + 40)
+    expect(redWool.r).toBeGreaterThan(redWool.b + 40)
+    expect(blackWool.r + blackWool.g + blackWool.b).toBeLessThan(150)
+    expect(blueWool.b).toBeGreaterThan(blueWool.r + 40)
+    // 樱花木板偏粉（r > g，且比橡木木板更红更亮）
+    expect(cherryPlanks.r).toBeGreaterThan(cherryPlanks.g)
+    expect(cherryPlanks.r).toBeGreaterThan(oakPlanks.r)
+    // 云杉原木是深棕木色（r > g > b）
+    expect(spruceLog.r).toBeGreaterThan(spruceLog.g)
+    expect(spruceLog.g).toBeGreaterThan(spruceLog.b)
+    // 矮草（tint 后）绿占优；虞美人红占优；蒲公英黄占优
+    expect(shortGrass.g).toBeGreaterThan(shortGrass.r)
+    expect(shortGrass.g).toBeGreaterThan(shortGrass.b)
+    expect(poppy.r).toBeGreaterThan(poppy.g + 20)
+    expect(dandelion.r).toBeGreaterThan(dandelion.b + 40)
+    expect(dandelion.g).toBeGreaterThan(dandelion.b + 40)
+    // 红沙偏红；石英块接近白；下界砖块暗红
+    expect(redSand.r).toBeGreaterThan(redSand.b + 40)
+    expect(quartz.r + quartz.g + quartz.b).toBeGreaterThan(600)
+    expect(netherBricks.r).toBeGreaterThan(netherBricks.g + 20)
   })
 
   it('CREDITS.txt 声明 Minecraft 官方原版来源、无第三方材质包', () => {

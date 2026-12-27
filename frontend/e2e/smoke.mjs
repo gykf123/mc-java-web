@@ -240,6 +240,33 @@ try {
   await page.keyboard.press('Tab')
   await page.waitForTimeout(150)
 
+  // 6.5) 背包界面（E 键）：打开 → 拿起主背包物品 → 放到空槽 → 关闭
+  await page.keyboard.press('e')
+  await page.waitForTimeout(300)
+  const invOpen = await page.evaluate(() => window.__MCWEB__.inventoryOpen)
+  const invMainCount = await page.evaluate(() => document.querySelectorAll('.inv-grid.main .inv-slot').length)
+  check('E 键打开背包界面（27 格主背包 + 9 格快捷栏）', invOpen === true && invMainCount === 27, `open=${invOpen} main=${invMainCount}`)
+  const invBefore = await page.evaluate(() => document.querySelector('.inv-slot[data-slot="9"]').innerText.trim())
+  await page.click('.inv-slot[data-slot="9"]')
+  await page.waitForTimeout(350)
+  const invCursor = await page.evaluate(() => {
+    const el = document.querySelector('.inv-cursor')
+    return el && !el.hidden ? el.innerText.trim() : ''
+  })
+  check('点击背包槽拿起物品（光标出现物品）', invCursor.length > 0 && invCursor !== invBefore, `槽内=${invBefore || '空'} 光标=${invCursor || '空'}`)
+  await page.click('.inv-slot[data-slot="20"]')
+  await page.waitForTimeout(350)
+  const invAfter = await page.evaluate(() => ({
+    slot20: document.querySelector('.inv-slot[data-slot="20"]').innerText.trim(),
+    cursorHidden: document.querySelector('.inv-cursor').hidden,
+    slot9: document.querySelector('.inv-slot[data-slot="9"]').innerText.trim(),
+  }))
+  check('点击空槽放下物品（主背包更新、光标清空）', invAfter.slot20 === invBefore && invAfter.cursorHidden === true && invAfter.slot9 === '', JSON.stringify(invAfter))
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+  const invClosed = await page.evaluate(() => window.__MCWEB__.inventoryOpen)
+  check('Esc 关闭背包界面', invClosed === false)
+
   await page.screenshot({ path: resolve(shotDir, 'world.png') })
   writeFileSync(resolve(shotDir, 'stats.json'), JSON.stringify({ firstPaintMs, chunkCount, stats, results }, null, 2))
 

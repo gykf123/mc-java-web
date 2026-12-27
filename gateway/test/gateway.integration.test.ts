@@ -319,3 +319,72 @@ describe('资源限制', () => {
     await small.close()
   })
 })
+
+describe('离线演示模式：背包界面点击（click_slot）', () => {
+  type InvMsg = Extract<ServerMessage, { type: 'inventory' }>
+  const waitInv = (c: Conn, pred: (m: InvMsg) => boolean, timeout = 3000): Promise<InvMsg> =>
+    new Promise((resolve, reject) => {
+      const start = Date.now()
+      const tick = () => {
+        const invs = c.messages.filter((m): m is InvMsg => m.type === 'inventory')
+        const hit = invs.reverse().find(pred)
+        if (hit) return resolve(hit)
+        if (Date.now() - start > timeout) return reject(new Error(`等待 inventory 超时；最后一条：${JSON.stringify(invs[0] ?? null).slice(0, 300)}`))
+        setTimeout(tick, 15)
+      }
+      tick()
+    })
+
+  it('inventory 消息带主背包（27 格）与快捷栏（9 格），离线演示带演示物品', async () => {
+    const c = await connect()
+    c.send({ type: 'hello', username: 'InvDemo' })
+    await c.waitFor('welcome')
+    const inv = await c.waitFor('inventory') as InvMsg
+    expect(inv.source).toBe('demo')
+    expect(inv.slots).toHaveLength(9)
+    expect(inv.main).toHaveLength(27)
+    expect(inv.slots[0]).toMatchObject({ name: 'grass_block' })
+    expect(inv.main?.[0]).toMatchObject({ name: 'oak_stairs', count: 16 })
+    c.close()
+  })
+
+  it('拿起主背包物品 → 光标出现物品；放下到空槽 → 主背包更新', async () => {
+    const c = await connect()
+    c.send({ type: 'hello', username: 'InvClick' })
+    await c.waitFor('welcome')
+    await c.waitFor('inventory')
+    // 容器槽 9 = 主背包第 0 格（oak_stairs ×16）
+    c.send({ type: 'click_slot', slot: 9, button: 0, mode: 0 })
+    const picked = await waitInv(c, (m) => m.cursor?.name === 'oak_stairs')
+    expect(picked.cursor).toMatchObject({ name: 'oak_stairs', count: 16 })
+    expect(picked.main?.[0]).toBeNull()
+    // 放到容器槽 20（主背包第 12 格，空槽）
+    c.send({ type: 'click_slot', slot: 20, button: 0, mode: 0 })
+    const placed = await waitInv(c, (m) => m.main?.[11]?.name === 'oak_stairs')
+    expect(placed.main?.[11]).toMatchObject({ name: 'oak_stairs', count: 16 })
+    expect(placed.cursor).toBeNull()
+    c.close()
+  })
+
+  it('Shift 快速移动：快捷栏物品移入主背包', async () => {
+    const c = await connect()
+    c.send({ type: 'hello', username: 'InvShift' })
+    await c.waitFor('welcome')
+    await c.waitFor('inventory')
+    // 容器槽 36 = 快捷栏第 1 格（grass_block）；主背包已占用 9 格，空槽在 18 起
+    c.send({ type: 'click_slot', slot: 36, button: 0, mode: 1 })
+    const moved = await waitInv(c, (m) => m.slots[0] === null && (m.main ?? []).some((s) => s?.name === 'grass_block'))
+    expect(moved.main?.filter((s) => s?.name === 'grass_block')).toHaveLength(1)
+    c.close()
+  })
+
+  it('非法点击帧被协议层拒绝', async () => {
+    const c = await connect()
+    c.send({ type: 'hello', username: 'InvBad' })
+    await c.waitFor('welcome')
+    c.send({ type: 'click_slot', slot: 99, button: 0, mode: 0 })
+    const err = await c.waitFor('error') as Extract<ServerMessage, { type: 'error' }>
+    expect(err.code).toBe('bad_click_slot')
+    c.close()
+  })
+})

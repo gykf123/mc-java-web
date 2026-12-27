@@ -4,6 +4,7 @@ import { spawnPoint } from '../world/generator.js'
 import { DemoBot } from './demoBot.js'
 import { SEA_LEVEL, WORLD_HEIGHT, CHUNK_SIZE, BLOCK_NAMES } from '../world/blocks.js'
 import type { ClientMessage, PlayerState, RemotePlayer, ServerMessage, InventorySlot } from '../protocol/messages.js'
+import { applyClick, slotCount, WINDOW_SLOTS, type RawSlot } from '../world/inventory.js'
 
 export interface SessionSink {
   send(msg: ServerMessage): void
@@ -21,6 +22,10 @@ interface Session {
   lastChatAt: number
   /** 当前选中的快捷栏槽（0-8），演示模式没有上游背包，只影响前端与放置取用 */
   selectedSlot: number
+  /** 演示背包原始槽位（46 槽，与真实服务器同构，供背包界面点击预测使用） */
+  demoSlots: RawSlot[]
+  /** 演示背包光标物品 */
+  demoCursor: RawSlot
 }
 
 export const OFFLINE_NOTICE = '非真实服务器连接 · 离线演示模式（内置世界 + 本地机器人）'
@@ -40,7 +45,54 @@ export const DEMO_HOTBAR: InventorySlot[] = [
   { id: 4, name: 'sand', label: '沙子', count: 1, blockId: 4 },
   { id: 7, name: 'oak_leaves', label: '树叶', count: 1, blockId: 7 },
 ]
+/**
+ * 演示模式的主背包（27 格）：让离线演示也能完整走通「打开背包 → 点击移动物品」，
+ * 与快捷栏一样通过 source='demo' 显式标注，绝不混入 live 模式。
+ */
+export const DEMO_MAIN: (InventorySlot)[] = [
+  { id: 101, name: 'oak_stairs', label: '橡木楼梯', count: 16, blockId: 8 },
+  { id: 102, name: 'stone_bricks', label: '石砖', count: 32, blockId: 26 },
+  { id: 103, name: 'sandstone', label: '砂岩', count: 12, blockId: 23 },
+  { id: 104, name: 'bricks', label: '红砖块', count: 8, blockId: 34 },
+  { id: 105, name: 'white_wool', label: '白色羊毛', count: 24, blockId: 46 },
+  { id: 106, name: 'glowstone', label: '萤石', count: 6, blockId: 42 },
+  { id: 107, name: 'diamond', label: '钻石', count: 5 },
+  { id: 108, name: 'apple', label: '苹果', count: 9 },
+  { id: 109, name: 'iron_pickaxe', label: '铁镐', count: 1 },
+]
 export const OFFLINE_MOTD = '离线演示世界 · Offline Demo World'
+
+/** 演示物品（InventorySlot）→ 与真实服务器同构的原始槽位，供点击预测复用 */
+function demoRaw(slot: InventorySlot | undefined): RawSlot {
+  if (!slot) return null
+  return {
+    itemCount: slot.count,
+    itemId: slot.id,
+    name: slot.name,
+    label: slot.label,
+    ...(slot.blockId !== undefined ? { blockId: slot.blockId } : {}),
+  }
+}
+
+function decodeDemo(raw: RawSlot): InventorySlot {
+  if (slotCount(raw) <= 0) return null
+  const r = raw as Record<string, unknown>
+  return {
+    id: Number(r.itemId ?? 0),
+    name: String(r.name ?? 'unknown'),
+    label: String(r.label ?? r.name ?? '未知物品'),
+    count: Number(r.itemCount ?? 0),
+    ...(typeof r.blockId === 'number' ? { blockId: r.blockId } : {}),
+  }
+}
+
+/** 组装演示背包的 46 个原始槽位：快捷栏 36-44、主背包 9-35 */
+export function demoInventorySlots(): RawSlot[] {
+  const slots: RawSlot[] = new Array(WINDOW_SLOTS).fill(null)
+  DEMO_HOTBAR.forEach((item, i) => { slots[36 + i] = demoRaw(item) })
+  DEMO_MAIN.forEach((item, i) => { if (i < 27) slots[9 + i] = demoRaw(item) })
+  return slots
+}
 
 export class OfflineMode {
   readonly world: World
@@ -78,6 +130,8 @@ export class OfflineMode {
       lastMoveAt: 0,
       lastChatAt: 0,
       selectedSlot: 0,
+      demoSlots: demoInventorySlots(),
+      demoCursor: null,
     }
     this.sessions.set(id, s)
     sink.send({
@@ -97,7 +151,7 @@ export class OfflineMode {
     })
     this.sendAround(s)
     // 演示模式没有真实服务器背包，这里显式下发 source='demo' 的演示物品，前端必须标注「演示物品」
-    s.sink.send({ type: 'inventory', source: 'demo', selected: s.selectedSlot, slots: DEMO_HOTBAR })
+    this.sendInventory(s)
     this.streamChunks(s, true)
     this.broadcast({ type: 'chat', from: '系统', text: `${name} 加入了演示世界`, ts: Date.now() }, id)
     this.ensureTicking()
@@ -154,7 +208,16 @@ export class OfflineMode {
       case 'select_slot': {
         s.selectedSlot = msg.index
         // 演示模式广播给本人即可（其它玩家不需要知道别人的手持槽）
-        s.sink.send({ type: 'inventory', source: 'demo', selected: s.selectedSlot, slots: DEMO_HOTBAR })
+        this.sendInventory(s)
+        break
+      }
+      case 'click_slot': {
+        // 演示背包与真实服务器同构：复用同一套点击预测逻辑（离线立即生效）
+        const res = applyClick(s.demoSlots, s.demoCursor, { slot: msg.slot, button: msg.button, mode: msg.mode }, () => 64)
+        if (!res.changed) break
+        s.demoSlots = res.slots
+        s.demoCursor = res.cursor
+        this.sendInventory(s)
         break
       }
       case 'viewport': {
@@ -179,6 +242,22 @@ export class OfflineMode {
 
   blockNameAt(x: number, y: number, z: number): string {
     return BLOCK_NAMES[this.world.getBlock(x, y, z)] ?? 'unknown'
+  }
+
+  /** 下发演示背包（快捷栏 + 主背包 + 盔甲 + 副手 + 光标） */
+  private sendInventory(s: Session): void {
+    const decodeRange = (from: number, count: number): InventorySlot[] =>
+      Array.from({ length: count }, (_, i) => decodeDemo(s.demoSlots[from + i]))
+    s.sink.send({
+      type: 'inventory',
+      source: 'demo',
+      selected: s.selectedSlot,
+      slots: decodeRange(36, 9),
+      main: decodeRange(9, 27),
+      armor: decodeRange(5, 4),
+      offhand: decodeDemo(s.demoSlots[45]),
+      cursor: decodeDemo(s.demoCursor),
+    })
   }
 
   private inRange(s: Session, cx: number, cz: number): boolean {

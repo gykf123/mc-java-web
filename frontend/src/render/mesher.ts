@@ -229,6 +229,42 @@ function pushWaterFace(
 }
 
 /**
+ * 十字交叉模型（植物/花/火把等）：两张对角平面，正反两面都可见（双面几何，无需双面材质）。
+ * 非完整方块，不参与面剔除/AO，亮度取所在位置的天光。
+ */
+function pushCross(
+  out: Buffers,
+  bx: number,
+  by: number,
+  bz: number,
+  def: BlockDef,
+  brightness: number,
+): void {
+  const [u0, v0, u1, v1] = tileUV(def.side)
+  const planes: Array<[number, number, number, number]> = [
+    [0.15, 0.15, 0.85, 0.85],
+    [0.85, 0.15, 0.15, 0.85],
+  ]
+  for (const [ax, az, cx, cz] of planes) {
+    for (const flip of [false, true]) {
+      const base = out.positions.length / 3
+      const corners: [number, number, number][] = flip
+        ? [[bx + cx, by + 1, bz + cz], [bx + cx, by, bz + cz], [bx + ax, by, bz + az], [bx + ax, by + 1, bz + az]]
+        : [[bx + ax, by, bz + az], [bx + ax, by + 1, bz + az], [bx + cx, by + 1, bz + cz], [bx + cx, by, bz + cz]]
+      const uvs: [number, number][] = [[0, 0], [0, 1], [1, 1], [1, 0]]
+      for (let i = 0; i < 4; i++) {
+        out.positions.push(corners[i][0], corners[i][1], corners[i][2])
+        out.normals.push(0, 1, 0)
+        out.uvs.push(u0 + (u1 - u0) * uvs[i][0], v0 + (v1 - v0) * uvs[i][1])
+        out.colors.push(brightness, brightness, brightness)
+      }
+      out.indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+      out.faces++
+    }
+  }
+}
+
+/**
  * 网格化单个区块。getBlock 接收世界坐标，跨区块邻居由调用方提供，
  * 这样区块接缝处不会出现多余面。
  */
@@ -248,6 +284,11 @@ export function meshChunk(cx: number, cz: number, getBlock: GetBlock): MeshData 
         const id = getBlock(wx, y, wz)
         if (id === AIR) continue
         const def = blockDef(id)
+        if (def.cross) {
+          const l = skyAt(sky, wx, y, wz)
+          pushCross(opaque, x, y, z, def, skyLightBrightness(l))
+          continue
+        }
         const isWater = id === WATER
         const target = isWater ? water : opaque
         for (let f = 0; f < FACES.length; f++) {

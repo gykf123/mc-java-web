@@ -36,7 +36,7 @@ const oreTile = (r: number, g: number, b: number, seed: number): Painter => (x, 
   return hash2(x, y, seed) > 0.78 ? shade(r, g, b, (rnd(x, y) - 0.5) * 18) : base
 }
 
-const PAINTERS: Record<TileName, Painter> = {
+const PAINTERS: Partial<Record<TileName, Painter>> = {
   stone: noiseTile(127, 127, 127, 26, 1),
   dirt: noiseTile(134, 96, 67, 22, 2),
   grass_top: (x, y, rnd) => {
@@ -211,13 +211,52 @@ const PAINTERS: Record<TileName, Painter> = {
   },
 }
 
+/** 扩充瓦片（官方 atlas.png 加载前的程序化回退）：按瓦片名取主色 + 噪声 */
+const TILE_TINTS: Array<[RegExp, [number, number, number]]> = [
+  [/^black_wool$/, [28, 28, 32]], [/^blue_wool$/, [52, 62, 160]], [/^brown_wool$/, [114, 74, 44]],
+  [/^cyan_wool$/, [22, 140, 150]], [/^gray_wool$/, [66, 68, 72]], [/^green_wool$/, [84, 110, 28]],
+  [/^light_blue_wool$/, [116, 168, 210]], [/^light_gray_wool$/, [150, 152, 152]], [/^lime_wool$/, [124, 190, 40]],
+  [/^magenta_wool$/, [186, 72, 186]], [/^orange_wool$/, [224, 128, 32]], [/^pink_wool$/, [232, 146, 170]],
+  [/^purple_wool$/, [128, 52, 168]], [/^red_wool$/, [168, 42, 38]], [/^yellow_wool$/, [232, 204, 56]],
+  [/^white_wool$/, [234, 234, 232]],
+  [/cherry_(planks|log)/, [214, 164, 152]], [/cherry_leaves/, [232, 168, 196]],
+  [/spruce_(planks|log)/, [112, 84, 52]], [/spruce_leaves/, [66, 100, 62]],
+  [/birch_(planks|log)/, [196, 180, 122]], [/birch_leaves/, [104, 140, 66]],
+  [/jungle_(planks|log)/, [160, 116, 78]], [/jungle_leaves/, [74, 128, 42]],
+  [/acacia_(planks|log)/, [168, 92, 50]], [/acacia_leaves/, [122, 148, 56]],
+  [/dark_oak_(planks|log)/, [78, 52, 28]], [/dark_oak_leaves/, [62, 98, 38]],
+  [/leaves/, [86, 128, 46]],
+  [/red_sandstone/, [182, 102, 68]], [/red_sand$/, [190, 108, 62]],
+  [/soul_sand/, [84, 66, 54]], [/soul_soil/, [78, 62, 50]],
+  [/nether_brick|red_nether_brick/, [66, 30, 34]], [/nether_wart_block/, [126, 22, 24]],
+  [/basalt/, [84, 86, 92]], [/end_stone/, [220, 224, 168]], [/purpur/, [172, 132, 172]],
+  [/prismarine/, [98, 152, 146]], [/sea_lantern/, [172, 206, 196]], [/quartz/, [236, 230, 222]],
+  [/amethyst/, [132, 92, 186]], [/terracotta/, [152, 96, 74]], [/packed_ice/, [142, 182, 238]],
+  [/blue_ice/, [116, 168, 236]], [/mud/, [96, 78, 62]], [/moss_block/, [86, 124, 46]],
+  [/dripstone/, [134, 108, 96]], [/hay_block/, [198, 164, 52]], [/pumpkin/, [216, 128, 28]],
+  [/melon/, [126, 168, 44]], [/bone_block/, [228, 224, 200]], [/barrel/, [124, 92, 56]],
+  [/smoker/, [104, 104, 104]], [/blast_furnace/, [96, 96, 100]], [/crying_obsidian/, [54, 24, 92]],
+  [/short_grass|tall_grass|fern|seagrass/, [96, 150, 58]], [/dead_bush/, [140, 106, 62]],
+  [/dandelion|sunflower/, [238, 208, 42]], [/poppy|rose_bush|tulip|wither_rose/, [204, 46, 40]],
+  [/orchid|allium|bluet|cornflower|lily_of_the_valley|peony|lilac|pink_petals/, [148, 116, 204]],
+  [/torchflower/, [232, 152, 44]], [/vine|bamboo|sugar_cane|cactus/, [104, 152, 60]],
+  [/mushroom|fungus/, [164, 124, 92]], [/torch/, [232, 196, 84]],
+]
+
+function genericPainter(name: string): Painter {
+  let rgb: [number, number, number] = [140, 140, 140]
+  for (const [re, c] of TILE_TINTS) if (re.test(name)) { rgb = c; break }
+  const amp = /wool|leaves|grass|fern|flower|tulip|poppy|bush/.test(name) ? 18 : 12
+  return (x, y, rnd) => shade(rgb[0], rgb[1], rgb[2], (rnd(x, y) - 0.5) * amp)
+}
+
 /** 生成图集像素数据（RGBA），纯函数便于单测 */
 export function buildAtlasPixels(): Uint8ClampedArray {
   const W = ATLAS_COLS * ATLAS_TILE_PX
   const H = ATLAS_ROWS * ATLAS_TILE_PX
   const out = new Uint8ClampedArray(W * H * 4)
   TILE_NAMES.forEach((name, i) => {
-    const painter = PAINTERS[name]
+    const painter = PAINTERS[name] ?? genericPainter(name)
     const col = i % ATLAS_COLS
     const row = Math.floor(i / ATLAS_COLS)
     const rnd = (x: number, y: number) => hash2(x, y, i * 31 + 5)

@@ -154,6 +154,8 @@ export interface ItemCodec {
   blockIdOf(name: string): number | undefined
   /** 是否为可放置方块 */
   isBlock(name: string): boolean
+  /** 该物品的最大堆叠数（工具/盔甲等为 1，普通物品 64） */
+  maxStack(itemId: number): number
 }
 
 export function createItemCodec(version: string): ItemCodec {
@@ -198,5 +200,9 @@ export function createItemCodec(version: string): ItemCodec {
     },
     blockIdOf,
     isBlock: (name) => Boolean(registry.blocksByName?.[name]),
+    maxStack(itemId) {
+      const size = (registry.items?.[itemId] as { stackSize?: number } | undefined)?.stackSize
+      return typeof size === 'number' && size > 0 ? size : 64
+    },
   }
 }

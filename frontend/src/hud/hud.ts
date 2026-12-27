@@ -12,6 +12,12 @@ export interface HudCallbacks {
   onRetry: () => void
   /** 快捷栏选择变化（点按某个槽）时回调 */
   onHotbarPick?: (index: number) => void
+  /** 背包界面：点击某个槽（容器槽号 0..45 / -999 窗口外；button 0 左 1 右；mode 0 普通 1 Shift 2 换槽 4 丢弃 6 收集） */
+  onSlotClick?: (slot: number, button: number, mode: number) => void
+  /** 背包界面关闭（Esc / E / 点击关闭按钮）后回调 */
+  onInventoryClose?: () => void
+  /** 触屏「背包」按钮：打开背包界面 */
+  onOpenInventory?: () => void
   /** 触屏破坏/放置按钮回调（复用 controls.breakBlock()/placeBlock()） */
   onBreakBlock?: () => void
   onPlaceBlock?: () => void
@@ -87,8 +93,24 @@ export class Hud {
   private toastTimer: ReturnType<typeof setTimeout> | null = null
   /** 快捷栏数据：9 槽，全部来自网关 inventory 消息；null = 空槽（服务器没给就空手） */
   private slots: (ItemStackInfo | null)[] = new Array(9).fill(null)
+  /** 主背包 27 格（容器槽 9-35） */
+  private mainSlots: (ItemStackInfo | null)[] = new Array(27).fill(null)
+  /** 盔甲 4 格（容器槽 5-8） */
+  private armorSlots: (ItemStackInfo | null)[] = new Array(4).fill(null)
+  /** 副手（容器槽 45） */
+  private offhandSlot: ItemStackInfo | null = null
+  /** 光标手持物品 */
+  private cursorItem: ItemStackInfo | null = null
   private slotSource: 'live' | 'demo' = 'live'
   private selectedSlot = 0
+
+  /** 背包界面（E 键）：半透明遮罩 + 原版风格面板 + 跟随鼠标的光标物品 */
+  private readonly invScreen = EL('div', 'inv-screen')
+  private readonly invPanel = EL('div', 'inv-panel')
+  private readonly invCursorEl = EL('div', 'inv-cursor')
+  private readonly invSlotEls = new Map<number, HTMLElement>()
+  private invOpen = false
+  private invHoverSlot: number | null = null
 
   constructor(hudRoot: HTMLElement, overlay: HTMLElement) {
     this.root = hudRoot
@@ -136,6 +158,21 @@ export class Hud {
     this.pauseResume.addEventListener('click', () => this.cb?.onResume())
     this.pauseSound.addEventListener('click', () => this.setSoundLabel(this.cb?.onToggleSound() ?? false))
     pauseDisconnect.addEventListener('click', () => this.cb?.onDisconnect())
+
+    // ----- 背包界面（E 键） -----
+    this.invScreen.hidden = true
+    this.invScreen.append(this.invPanel, this.invCursorEl)
+    this.invCursorEl.hidden = true
+    document.body.append(this.invScreen)
+    this.buildInventoryScreen()
+    this.invScreen.addEventListener('mousemove', (ev) => this.positionInvCursor(ev))
+    // 点到面板外的遮罩：光标上有物品则丢到窗口外（与原版一致）
+    this.invScreen.addEventListener('mousedown', (ev) => {
+      if (ev.target !== this.invScreen) return
+      ev.preventDefault()
+      if (this.cursorItem) this.cb?.onSlotClick?.(-999, ev.button === 2 ? 1 : 0, 0)
+    })
+    this.invScreen.addEventListener('contextmenu', (ev) => ev.preventDefault())
 
     this.chatInput.type = 'text'
     this.chatInput.maxLength = 256
@@ -292,6 +329,9 @@ export class Hud {
 
   showOverlay(): void {
     this.pauseMenu.hidden = true
+    this.invOpen = false
+    this.invScreen.hidden = true
+    this.invCursorEl.hidden = true
     this.overlay.hidden = false
     this.root.hidden = true
     if (document.pointerLockElement) document.exitPointerLock()
@@ -456,10 +496,132 @@ export class Hud {
   setInventory(inv: InventoryMessage): void {
     this.slotSource = inv.source
     this.slots = Array.from({ length: 9 }, (_, i) => inv.slots?.[i] ?? null)
+    this.mainSlots = Array.from({ length: 27 }, (_, i) => inv.main?.[i] ?? null)
+    this.armorSlots = Array.from({ length: 4 }, (_, i) => inv.armor?.[i] ?? null)
+    this.offhandSlot = inv.offhand ?? null
+    this.cursorItem = inv.cursor ?? null
     this.hotbarTag.hidden = inv.source !== 'demo'
     this.hotbar.title = inv.source === 'demo' ? '离线演示物品（非真实服务器背包）' : '服务器背包（快捷栏 36-44）'
     this.renderSlots()
     this.setHotbar(inv.selected)
+    if (this.invOpen) this.renderInventory()
+  }
+
+  // ---------- 背包界面（E 键） ----------
+
+  /** 构建背包界面骨架：盔甲 4 格 + 副手 1 格 + 主背包 3×9 + 快捷栏 1×9（容器槽号即 data-slot） */
+  private buildInventoryScreen(): void {
+    this.invPanel.innerHTML = ''
+    const title = EL('div', 'inv-title', '物品栏')
+    const top = EL('div', 'inv-top')
+    const armor = EL('div', 'inv-armor')
+    armor.append(EL('div', 'inv-sublabel', '盔甲'))
+    const armorRow = EL('div', 'inv-grid armor')
+    for (let i = 0; i < 4; i++) armorRow.append(this.makeInvSlot(5 + i))
+    armor.append(armorRow)
+    const offhand = EL('div', 'inv-offhand')
+    offhand.append(EL('div', 'inv-sublabel', '副手'))
+    const offRow = EL('div', 'inv-grid offhand')
+    offRow.append(this.makeInvSlot(45))
+    offhand.append(offRow)
+    top.append(armor, offhand)
+
+    const mainLabel = EL('div', 'inv-sublabel', '背包')
+    const mainGrid = EL('div', 'inv-grid main')
+    for (let i = 0; i < 27; i++) mainGrid.append(this.makeInvSlot(9 + i))
+    const hotLabel = EL('div', 'inv-sublabel', '快捷栏')
+    const hotGrid = EL('div', 'inv-grid hotbar-inv')
+    for (let i = 0; i < 9; i++) hotGrid.append(this.makeInvSlot(36 + i))
+
+    const hint = EL('div', 'inv-hint', '左键拿起/放下 · 右键分半 · Shift+左键 快速移动 · 数字键 换槽 · Q 丢弃 · E / Esc 关闭')
+    this.invPanel.append(title, top, mainLabel, mainGrid, hotLabel, hotGrid, hint)
+  }
+
+  private makeInvSlot(slot: number): HTMLElement {
+    const el = EL('div', 'inv-slot')
+    el.dataset.slot = String(slot)
+    el.addEventListener('mouseenter', () => { this.invHoverSlot = slot })
+    el.addEventListener('mouseleave', () => { if (this.invHoverSlot === slot) this.invHoverSlot = null })
+    el.addEventListener('mousedown', (ev) => {
+      ev.preventDefault()
+      ev.stopPropagation()
+      if (ev.button === 0) this.cb?.onSlotClick?.(slot, 0, ev.shiftKey ? 1 : 0)
+      else if (ev.button === 2) this.cb?.onSlotClick?.(slot, 1, 0)
+    })
+    el.addEventListener('contextmenu', (ev) => ev.preventDefault())
+    el.addEventListener('dblclick', (ev) => {
+      ev.preventDefault()
+      this.cb?.onSlotClick?.(slot, 0, 6)
+    })
+    this.invSlotEls.set(slot, el)
+    return el
+  }
+
+  /** 当前鼠标悬停的容器槽（键盘数字键换槽 / Q 丢弃用），无则 null */
+  get hoveredSlot(): number | null {
+    return this.invOpen ? this.invHoverSlot : null
+  }
+
+  get isInventoryOpen(): boolean {
+    return this.invOpen
+  }
+
+  openInventory(): void {
+    if (this.invOpen) return
+    this.invOpen = true
+    this.invHoverSlot = null
+    this.invScreen.hidden = false
+    this.renderInventory()
+    this.invCursorEl.hidden = true
+  }
+
+  closeInventory(): void {
+    if (!this.invOpen) return
+    this.invOpen = false
+    this.invHoverSlot = null
+    this.invScreen.hidden = true
+    this.invCursorEl.hidden = true
+    this.cb?.onInventoryClose?.()
+  }
+
+  toggleInventory(): void {
+    if (this.invOpen) this.closeInventory()
+    else this.openInventory()
+  }
+
+  /** 刷新背包界面所有槽位与光标物品 */
+  private renderInventory(): void {
+    const put = (slot: number, item: ItemStackInfo | null): void => {
+      const el = this.invSlotEls.get(slot)
+      if (!el) return
+      el.innerHTML = ''
+      el.classList.toggle('has-item', Boolean(item))
+      if (item) {
+        el.title = item.count > 1 ? `${item.label} ×${item.count}` : item.label
+        el.append(this.itemIcon(item, 36))
+        if (item.count > 1) el.append(EL('span', 'slot-count', String(item.count)))
+      } else {
+        el.title = '空槽'
+      }
+    }
+    for (let i = 0; i < 4; i++) put(5 + i, this.armorSlots[i] ?? null)
+    put(45, this.offhandSlot)
+    for (let i = 0; i < 27; i++) put(9 + i, this.mainSlots[i] ?? null)
+    for (let i = 0; i < 9; i++) put(36 + i, this.slots[i] ?? null)
+
+    // 光标物品
+    this.invCursorEl.innerHTML = ''
+    if (this.cursorItem) {
+      this.invCursorEl.hidden = false
+      this.invCursorEl.append(this.itemIcon(this.cursorItem, 36))
+      if (this.cursorItem.count > 1) this.invCursorEl.append(EL('span', 'slot-count', String(this.cursorItem.count)))
+    } else {
+      this.invCursorEl.hidden = true
+    }
+  }
+
+  private positionInvCursor(ev: MouseEvent): void {
+    this.invCursorEl.style.transform = `translate(${ev.clientX - 18}px, ${ev.clientY - 18}px)`
   }
 
   /** 真实贴图包加载完成后替换 HUD 图标用的图集地址，并重绘快捷栏/手持物 */
@@ -563,9 +725,14 @@ export class Hud {
   /** 新会话开始：丢弃上一局的背包，等服务器重新下发 */
   resetInventory(): void {
     this.slots = new Array(9).fill(null)
+    this.mainSlots = new Array(27).fill(null)
+    this.armorSlots = new Array(4).fill(null)
+    this.offhandSlot = null
+    this.cursorItem = null
     this.hotbarTag.hidden = true
     this.renderSlots()
     this.setHotbar(0)
+    if (this.invOpen) this.renderInventory()
   }
 
   private buildFoods(): void {
@@ -603,6 +770,16 @@ export class Hud {
       this.cb?.onPlaceBlock?.()
     })
     touchLayer.appendChild(placeBtn)
+
+    // 背包按钮：触屏打开背包界面（与 E 键同路径）
+    const bagBtn = document.createElement('button')
+    bagBtn.className = 'touch-btn touch-bag'
+    bagBtn.textContent = '背包'
+    bagBtn.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault()
+      this.cb?.onOpenInventory?.()
+    })
+    touchLayer.appendChild(bagBtn)
   }
 
   // 外部调用：世界就绪后构建触屏按钮

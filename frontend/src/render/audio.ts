@@ -9,28 +9,19 @@ export type SoundKind = 'step' | 'break' | 'place' | 'splash' | 'hurt' | 'click'
 
 /** 方块 id → 音效材质（对齐原版 sounds.json 的 block.<material>.* 分类） */
 export function soundMaterial(id: number): SoundMaterial {
-  switch (blockDef(id).name) {
-    case 'dirt':
-    case 'grass':
-    case 'leaves':
-      return 'grass'
-    case 'sand':
-    case 'sandstone':
-      return 'sand'
-    case 'gravel':
-    case 'clay':
-      return 'gravel'
-    case 'log':
-    case 'planks':
-      return 'wood'
-    case 'snow':
-      return 'snow'
-    case 'glass':
-    case 'ice':
-      return 'glass'
-    default:
-      return 'stone'
-  }
+  const name = blockDef(id).name
+  if (name === 'dirt' || name === 'grass' || name === 'leaves') return 'grass'
+  if (name === 'sand' || name === 'sandstone') return 'sand'
+  if (name === 'gravel' || name === 'clay') return 'gravel'
+  if (name === 'log' || name === 'planks') return 'wood'
+  if (name === 'snow') return 'snow'
+  if (name === 'glass' || name === 'ice') return 'glass'
+  // 扩充方块按名称归类：植物/苔藓/树叶→草；原木/木板→木；沙类→沙；冰/玻璃→玻璃
+  if (/(grass|fern|bush|flower|tulip|poppy|orchid|allium|bluet|daisy|cornflower|lily|rose|peony|sunflower|lilac|vine|bamboo|cane|mushroom|fungus|torch|seagrass|petals|leaves|moss|hay|melon|pumpkin|cactus|nether_wart|wart)/.test(name)) return 'grass'
+  if (/(log|planks|barrel)/.test(name)) return 'wood'
+  if (/(sand|soul_sand)/.test(name)) return 'sand'
+  if (/(ice|glass|amethyst)/.test(name)) return 'glass'
+  return 'stone'
 }
 
 /** 取某个音效的候选文件名列表（2 个变体；单文件类别返回 1 个） */
