@@ -114,6 +114,10 @@ interface LiveSession {
   digTimer: NodeJS.Timeout | null
   /** position_look 心跳：Paper 1.21.4 只在持续收到位置包时推进挖掘/游泳等玩家 tick */
   moveHeartbeat: NodeJS.Timeout | null
+  /** tick_end 心跳：1.21.2+ 客户端每 tick 的结束回执；缺失会让服务端回滚 block_place（挖掘不受影响） */
+  tickEndHeartbeat: NodeJS.Timeout | null
+  /** 原版心跳组合：position（位置 tick）/ look（视角 tick），与 tick_end 一起驱动服务端方块放置预测 */
+  poseHeartbeat: NodeJS.Timeout | null
 }
 
 export interface LiveModeOptions {
@@ -177,7 +181,7 @@ export class LiveMode {
       lastMoveAt: 0, lastChatAt: 0,
       ready: false, retriesLeft: this.opts.maxRetries ?? 4, closed: false, timer: null,
       rawSlots: new Array<RawSlot>(WINDOW_SLOTS).fill(null), rawCursor: null, stateId: 0, selectedSlot: 0,
-      digSeq: 0, digTarget: null, digTimer: null, moveHeartbeat: null,
+      digSeq: 0, digTarget: null, digTimer: null, moveHeartbeat: null, tickEndHeartbeat: null, poseHeartbeat: null,
     }
     this.sessions.set(id, s)
     this.connect(s)
@@ -370,6 +374,33 @@ export class LiveMode {
             /* 上游已断开：由 end/error 事件清理 */
           }
         }, 100)
+      }
+      // 1.21.2+ 服务端靠客户端每 tick 的 tick_end + look/position 推进方块放置预测；
+      // 缺失时 block_place 会被确认 sequence 后静默回滚（背包不扣、无 block_change）。
+      if (supportsPlayerLoaded(this.opts.version) && !s.tickEndHeartbeat) {
+        s.tickEndHeartbeat = setInterval(() => {
+          if (s.closed || s.client !== client) return
+          try {
+            client.write('tick_end', {})
+            client.write('look', {
+              yaw: s.state.yaw, pitch: s.state.pitch,
+              flags: { onGround: s.state.onGround === true },
+            })
+          } catch {
+            /* 上游已断开：由 end/error 事件清理 */
+          }
+        }, 50)
+        s.poseHeartbeat = setInterval(() => {
+          if (s.closed || s.client !== client) return
+          try {
+            client.write('position', {
+              x: s.state.x, y: s.state.y, z: s.state.z,
+              flags: { onGround: s.state.onGround === true },
+            })
+          } catch {
+            /* 上游已断开：由 end/error 事件清理 */
+          }
+        }, 1000)
       }
     })
 
@@ -804,6 +835,8 @@ export class LiveMode {
     if (s.timer) { clearTimeout(s.timer); s.timer = null }
     if (s.digTimer) { clearTimeout(s.digTimer); s.digTimer = null }
     if (s.moveHeartbeat) { clearInterval(s.moveHeartbeat); s.moveHeartbeat = null }
+    if (s.tickEndHeartbeat) { clearInterval(s.tickEndHeartbeat); s.tickEndHeartbeat = null }
+    if (s.poseHeartbeat) { clearInterval(s.poseHeartbeat); s.poseHeartbeat = null }
     this.sessions.delete(s.id)
     try {
       s.client.end(reason)
