@@ -337,6 +337,17 @@ docker compose up -d --build
 `docker-compose.yml` 里网关端口绑 `127.0.0.1:3001`，只经 Nginx 反代暴露；防火墙只开 22/80/443。
 CI 侧 `.github/workflows/deploy-gateway.yml` 用 Secrets（`VPS_HOST`/`VPS_USER`/`VPS_PORT`/`VPS_SSH_KEY`/`DOMAIN`）SSH 执行部署；缺 Secrets 时 preflight 检测后跳过并输出 warning。
 
+### 3.1 备选：Cloudflare 命名隧道（免证书、免开 80/443）
+
+不想折腾证书或服务器没开放端口时，用 Cloudflare Tunnel 把网关暴露成 `wss://<tunnel-host>/ws`：
+
+1. Cloudflare Zero Trust → Networks → Tunnels 新建隧道，复制 token；
+2. Public Hostname 里把子域指向 `http://gateway:3001`（走 compose 内网，WebSocket 无需额外配置）；
+3. VPS 的 `.env` 填 `TUNNEL_TOKEN=...`，执行 `docker compose --profile tunnel up -d --build`；
+4. 前端构建期把 `VITE_GATEWAY_URL` 设为 `wss://<tunnel-host>/ws`。
+
+隧道只负责转发，`ALLOWED_ORIGIN` 仍需包含前端来源（如 `https://mc.example.com`）。
+
 ### 4. 回退路径
 
 若 Pages 自定义域不可用或受限，前端改由 VPS Nginx 同机托管（`nginx/mc.conf` 已预留静态根），并在本 README 记录原因。
