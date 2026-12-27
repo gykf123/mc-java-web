@@ -40,6 +40,20 @@ services:
       - ./certbot/conf:/etc/letsencrypt:ro
       - ./certbot/www:/var/www/certbot:ro
 
+  # 可选：Cloudflare 命名隧道（不需要公网 80/443，也不需要 certbot 证书）。
+  # 启用：在 .env 填 TUNNEL_TOKEN=...，然后 docker compose --profile tunnel up -d --build
+  # 隧道 Public Hostname 的 Service 填 http://gateway:3001（WebSocket 走 http 服务即可，无需 /ws 后缀）。
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: mc-tunnel
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}
+    depends_on:
+      - gateway
+
   # 仅用于签发/续期证书：docker compose run --rm --entrypoint certbot certbot ...
   certbot:
     image: certbot/certbot:latest

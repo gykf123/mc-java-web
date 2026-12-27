@@ -7,6 +7,10 @@
 
 ### 新增
 
+- **部署：Cloudflare 命名隧道编排档**。`docker-compose.yml` 增加 `cloudflared` 服务（`profiles: ["tunnel"]`），
+  `.env` 填 `TUNNEL_TOKEN` 后 `docker compose --profile tunnel up -d --build` 即可把网关暴露为
+  `wss://<tunnel-host>/ws`，无需开放 80/443 或 certbot 证书；README 补「3.1 备选：Cloudflare 命名隧道」。
+
 - **背包界面（E 键）**：完整玩家背包（windowId=0）同步与点击交互。
   - 网关：`liveMode` 改为跟踪 46 个容器槽的**原始 Slot**（盔甲 5-8 / 主背包 9-35 / 快捷栏 36-44 / 副手 45）与光标物品、
     `stateId`；`window_items` / `set_slot` / `set_cursor_item` / `set_player_inventory`（1.21.2+）全部接入；
